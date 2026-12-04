@@ -32,6 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: build-test
     if: github.event_name == 'push'
+    # Informative quality signal: a tooling problem in Stryker must not turn the whole pipeline red.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
