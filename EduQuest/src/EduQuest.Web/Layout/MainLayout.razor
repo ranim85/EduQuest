@@ -1,0 +1,37 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject ApiClient Api
+@inject AuthSession Auth
+@inject NavigationManager Nav
+@inject Localizer L
+@inject UiPreferences Ui
+@inject LiveFeed Live
+
+<div class="app-shell">
+    @Body
+</div>
+<ToastHost />
+
+@code {
+    protected override void OnInitialized()
+    {
+        Api.Unauthorized += OnUnauthorizedAsync;
+        L.Changed += OnLanguageChanged;
+    }
+
+    // Arabic switches the whole document to right-to-left; every page follows without its own code.
+    private void OnLanguageChanged() => _ = Ui.ApplyLanguageAsync(L.Lang);
+
+    private async Task OnUnauthorizedAsync()
+    {
+        await Live.StopAsync();
+        await Auth.LogoutAsync();
+        Nav.NavigateTo("/", replace: true);
+    }
+
+    public void Dispose()
+    {
+        Api.Unauthorized -= OnUnauthorizedAsync;
+        L.Changed -= OnLanguageChanged;
+    }
+}

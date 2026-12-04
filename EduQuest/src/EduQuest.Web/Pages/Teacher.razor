@@ -1,0 +1,351 @@
+@page "/teacher"
+@implements IDisposable
+@inject ApiClient Api
+@inject AuthSession Auth
+@inject LiveFeed Live
+@inject Localizer L
+@inject ToastService Toasts
+@inject NavigationManager Nav
+
+<PageTitle>@L["teacher_title"] – EduQuest</PageTitle>
+
+<div class="page">
+    <header class="page-header">
+        <h1>🍎 @L["teacher_title"]</h1>
+        <div class="row">
+            <span class="live-dot @(Live.IsConnected ? "on" : "")" title="@(Live.IsConnected ? L["live_on"] : L["live_off"])"></span>
+            <button class="btn btn-ghost" @onclick='() => Nav.NavigateTo("/profiles")'>← @L["back"]</button>
+        </div>
+    </header>
+
+    <div class="teacher-layout">
+        <aside class="card class-list">
+            <h2>🏫 @L["classes_title"]</h2>
+            @if (classes is null)
+            {
+                <div class="spinner"></div>
+            }
+            else
+            {
+                @if (classes.Count == 0)
+                {
+                    <p class="muted small">@L["no_classes"]</p>
+                }
+                <ul class="nav-list">
+                    @foreach (var c in classes)
+                    {
+                        var current = c;
+                        <li>
+                            <button class="nav-item @(selected?.Id == current.Id ? "active" : "")" @onclick="() => SelectAsync(current.Id)">
+                                <strong>@current.Name</strong>
+                                <span class="muted small">@current.Grade · 👧 @current.StudentCount · 📒 @current.ActiveAssignments</span>
+                            </button>
+                        </li>
+                    }
+                </ul>
+                <form class="stack" @onsubmit="CreateClassAsync" @onsubmit:preventDefault="true">
+                    <input class="input" placeholder="@L["class_name"]" @bind="newClassName" maxlength="40" required />
+                    <input class="input" placeholder="@L["grade"]" @bind="newGrade" maxlength="20" />
+                    <button class="btn btn-primary btn-sm" type="submit" disabled="@busy">＋ @L["new_class"]</button>
+                </form>
+            }
+        </aside>
+
+        <section class="class-detail">
+            @if (report is null)
+            {
+                <div class="card"><p class="muted">@L["pick_class"]</p></div>
+            }
+            else
+            {
+                <div class="card">
+                    <div class="row between">
+                        <h2>@report.Classroom.Name <span class="muted small">@report.Classroom.Grade</span></h2>
+                        <div class="row">
+                            <button class="btn btn-ghost btn-sm" @onclick="() => SelectAsync(report.Classroom.Id)">🔄 @L["refresh"]</button>
+                            @if (!confirmDelete)
+                            {
+                                <button class="btn btn-danger-ghost btn-sm" @onclick="() => confirmDelete = true">🗑️ @L["delete_class"]</button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-ghost btn-sm" @onclick="() => confirmDelete = false">@L["cancel"]</button>
+                                <button class="btn btn-danger btn-sm" @onclick="DeleteClassAsync">@L["confirm"]</button>
+                            }
+                        </div>
+                    </div>
+
+                    <section class="kpi-row">
+                        <div class="kpi"><span class="kpi-value">@report.Students.Count</span><span class="kpi-label">👧 @L["students"]</span></div>
+                        <div class="kpi"><span class="kpi-value">@ClassAccuracy %</span><span class="kpi-label">🎯 @L["avg_accuracy"]</span></div>
+                        <div class="kpi"><span class="kpi-value">@ActiveThisWeek</span><span class="kpi-label">📅 @L["active_week"]</span></div>
+                        <div class="kpi"><span class="kpi-value">@report.Assignments.Count</span><span class="kpi-label">📒 @L["homework"]</span></div>
+                    </section>
+
+                    @if (report.Students.Count == 0)
+                    {
+                        <p class="muted">@L["no_students"]</p>
+                    }
+                    else
+                    {
+                        <div class="table-scroll">
+                            <table class="table report-table">
+                                <thead>
+                                    <tr>
+                                        <th>@L["child_name"]</th>
+                                        <th>@L["level"]</th>
+                                        <th>🎯</th>
+                                        <th>✅</th>
+                                        @foreach (var a in report.Assignments)
+                                        {
+                                            <th title="@a.Title">📒 @Short(a.Title)</th>
+                                        }
+                                        <th>@L["skills_to_work"]</th>
+                                        <th>@L["last_active"]</th>
+                                        <th></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var st in report.Students.OrderBy(x => x.AccuracyPercent))
+                                    {
+                                        var student = st;
+                                        <tr class="@(student.SessionsCompleted > 0 && student.AccuracyPercent < 50 ? "row-alert" : "")">
+                                            <td><strong>@student.Name</strong> <span class="muted small">@student.Age @L["years"]</span></td>
+                                            <td>@student.Level · ⭐@student.TotalStars</td>
+                                            <td>@(student.SessionsCompleted == 0 ? "—" : $"{student.AccuracyPercent} %")</td>
+                                            <td>@student.SessionsCompleted</td>
+                                            @foreach (var a in report.Assignments)
+                                            {
+                                                var p = student.Assignments.FirstOrDefault(x => x.AssignmentId == a.Id);
+                                                <td>
+                                                    @if (p is not null)
+                                                    {
+                                                        <span class="pill @(p.Done >= p.Target ? "ok" : "")">@Math.Min(p.Done, p.Target)/@p.Target</span>
+                                                    }
+                                                </td>
+                                            }
+                                            <td class="small">@(student.SkillsToWork.Count == 0 ? "—" : string.Join(", ", student.SkillsToWork))</td>
+                                            <td class="small">@(student.LastActiveUtc?.ToLocalTime().ToString("dd/MM HH:mm") ?? "—")</td>
+                                            <td class="nowrap">
+                                                <button class="btn btn-primary btn-sm" title="@L["play"]" @onclick='() => Nav.NavigateTo($"/play/{student.PlayerId}")'>▶</button>
+                                                <button class="btn btn-danger-ghost btn-sm" title="@L["remove"]" @onclick="() => RemoveStudentAsync(student.PlayerId)">✕</button>
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                        <p class="muted small">@L["tablet_tip"]</p>
+                    }
+                </div>
+
+                <div class="dashboard-grid">
+                    <section class="card">
+                        <h2>👧 @L["add_students"]</h2>
+                        <form class="stack" @onsubmit="AddStudentsAsync" @onsubmit:preventDefault="true">
+                            <label>@L["student_names"]
+                                <textarea class="input" rows="5" @bind="studentNames" placeholder="Nour&#10;Léo&#10;Aya"></textarea>
+                            </label>
+                            <div class="row">
+                                <label class="grow">@L["age"] : <strong>@studentAge</strong>
+                                    <input type="range" min="4" max="12" @bind="studentAge" @bind:event="oninput" />
+                                </label>
+                                <label>@L["language"]
+                                    <select class="input" @bind="studentLang">
+                                        <option value="@Lang.Fr">Français</option>
+                                        <option value="@Lang.En">English</option>
+                                        <option value="@Lang.Ar">العربية</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <small class="muted">@L["privacy_minimal"]</small>
+                            <button class="btn btn-primary" type="submit" disabled="@busy">＋ @L["add_students"]</button>
+                        </form>
+                    </section>
+
+                    <section class="card">
+                        <h2>📒 @L["homework"]</h2>
+                        @foreach (var a in report.Assignments)
+                        {
+                            var assignment = a;
+                            <div class="assignment-row">
+                                <div>
+                                    <strong>@assignment.Title</strong>
+                                    <div class="muted small">@L.Subject(assignment.Subject) · @L.F("target_n", assignment.TargetChallenges) · @L.F("due_on", assignment.DueDate.ToString("dd/MM"))</div>
+                                    <div class="progress"><div class="progress-fill" style="width:@Percent(assignment.CompletedStudents, assignment.TotalStudents)%"></div></div>
+                                    <span class="small">@L.F("students_done", assignment.CompletedStudents, assignment.TotalStudents)</span>
+                                </div>
+                                <button class="btn btn-danger-ghost btn-sm" @onclick="() => RemoveAssignmentAsync(assignment.Id)">✕</button>
+                            </div>
+                        }
+                        <form class="stack" @onsubmit="AddAssignmentAsync" @onsubmit:preventDefault="true">
+                            <input class="input" placeholder="@L["title"]" @bind="hwTitle" maxlength="80" required />
+                            <div class="row">
+                                <select class="input" @bind="hwSubject">
+                                    @foreach (var subject in Enum.GetValues<SubjectKind>())
+                                    {
+                                        <option value="@subject">@L.Subject(subject)</option>
+                                    }
+                                </select>
+                                <input class="input" type="number" min="1" max="30" @bind="hwTarget" aria-label="@L["target"]" />
+                                <input class="input" type="date" @bind="hwDue" aria-label="@L["due_date"]" />
+                            </div>
+                            <button class="btn btn-primary" type="submit" disabled="@busy">＋ @L["new_homework"]</button>
+                        </form>
+                    </section>
+                </div>
+
+                <section class="card live-card" aria-live="polite">
+                    <h2>📡 @L["live_title"]</h2>
+                    @if (Live.Events.Count == 0)
+                    {
+                        <p class="muted small">@L["live_empty_class"]</p>
+                    }
+                    else
+                    {
+                        <ul class="live-list">
+                            @foreach (var e in Live.Events.Take(10))
+                            {
+                                <li><span class="muted small">@e.AtUtc.ToLocalTime().ToString("HH:mm")</span>
+                                    <strong>@e.PlayerName</strong> · @(e.ZoneName ?? e.Detail) @(e.Total > 0 ? $"{e.Correct}/{e.Total} {new string('⭐', e.Stars)}" : "")</li>
+                            }
+                        </ul>
+                    }
+                </section>
+            }
+        </section>
+    </div>
+</div>
+
+@code {
+    private List<ClassroomSummaryDto>? classes;
+    private ClassroomSummaryDto? selected;
+    private ClassReportDto? report;
+    private bool busy;
+    private bool confirmDelete;
+
+    private string newClassName = string.Empty;
+    private string newGrade = string.Empty;
+    private string studentNames = string.Empty;
+    private int studentAge = 8;
+    private Lang studentLang = Lang.Fr;
+    private string hwTitle = string.Empty;
+    private SubjectKind hwSubject = SubjectKind.Math;
+    private int hwTarget = 5;
+    private DateOnly hwDue = DateOnly.FromDateTime(DateTime.Today.AddDays(7));
+
+    private int ClassAccuracy
+    {
+        get
+        {
+            var active = report?.Students.Where(s => s.SessionsCompleted > 0).ToList() ?? [];
+            return active.Count == 0 ? 0 : (int)Math.Round(active.Average(s => s.AccuracyPercent));
+        }
+    }
+
+    private int ActiveThisWeek => report?.Students.Count(s => s.LastActiveUtc > DateTime.UtcNow.AddDays(-7)) ?? 0;
+
+    private static int Percent(int done, int total) => total == 0 ? 0 : done * 100 / total;
+
+    private static string Short(string text) => text.Length <= 12 ? text : text[..11] + "…";
+
+    protected override async Task OnInitializedAsync()
+    {
+        L.UsePreferred();
+        if (!Auth.IsTeacher || !Auth.ParentGatePassed)
+        {
+            Nav.NavigateTo(Auth.IsAuthenticated ? "/profiles" : "/", replace: true);
+            return;
+        }
+        studentLang = L.PreferredLang;
+        Live.Changed += OnLiveChanged;
+        await Live.StartAsync();
+        await LoadClassesAsync();
+    }
+
+    private void OnLiveChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private async Task LoadClassesAsync()
+    {
+        try
+        {
+            classes = await Api.GetClassroomsAsync();
+            var target = selected is { } s && classes.Any(c => c.Id == s.Id) ? s.Id : classes.FirstOrDefault()?.Id;
+            if (target is { } id) await SelectAsync(id);
+            else { selected = null; report = null; }
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+            classes = [];
+        }
+    }
+
+    private async Task SelectAsync(Guid id)
+    {
+        confirmDelete = false;
+        selected = classes?.FirstOrDefault(c => c.Id == id);
+        try { report = await Api.GetClassReportAsync(id); }
+        catch (ApiException ex) { Toasts.Error(L.Error(ex)); }
+    }
+
+    private Task CreateClassAsync() => RunAsync(async () =>
+    {
+        var created = await Api.CreateClassroomAsync(new CreateClassroomRequest(newClassName, newGrade));
+        newClassName = newGrade = string.Empty;
+        selected = created;
+        await LoadClassesAsync();
+    });
+
+    private Task DeleteClassAsync() => RunAsync(async () =>
+    {
+        if (selected is null) return;
+        await Api.DeleteClassroomAsync(selected.Id);
+        selected = null;
+        await LoadClassesAsync();
+    });
+
+    private Task AddStudentsAsync() => RunAsync(async () =>
+    {
+        if (selected is null) return;
+        var names = studentNames.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (names.Length == 0) return;
+        var added = await Api.AddStudentsAsync(selected.Id, new AddStudentsRequest(names, studentAge, studentLang));
+        studentNames = string.Empty;
+        Toasts.Success(L.F("students_added", added.Count));
+        await LoadClassesAsync();
+    });
+
+    private Task RemoveStudentAsync(Guid playerId) => RunAsync(async () =>
+    {
+        if (selected is null) return;
+        await Api.RemoveStudentAsync(selected.Id, playerId);
+        await LoadClassesAsync();
+    });
+
+    private Task AddAssignmentAsync() => RunAsync(async () =>
+    {
+        if (selected is null) return;
+        await Api.AddAssignmentAsync(selected.Id, new CreateAssignmentRequest(hwTitle, hwSubject, hwTarget, hwDue));
+        hwTitle = string.Empty;
+        await LoadClassesAsync();
+    });
+
+    private Task RemoveAssignmentAsync(Guid assignmentId) => RunAsync(async () =>
+    {
+        if (selected is null) return;
+        await Api.RemoveAssignmentAsync(selected.Id, assignmentId);
+        await LoadClassesAsync();
+    });
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        try { await action(); }
+        catch (ApiException ex) { Toasts.Error(L.Error(ex)); }
+        finally { busy = false; }
+    }
+
+    public void Dispose() => Live.Changed -= OnLiveChanged;
+}

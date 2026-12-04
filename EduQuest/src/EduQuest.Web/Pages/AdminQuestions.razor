@@ -1,0 +1,301 @@
+@page "/admin/questions"
+@inject ApiClient Api
+@inject AuthSession Auth
+@inject UiPreferences Ui
+@inject Localizer L
+@inject ToastService Toasts
+@inject NavigationManager Nav
+
+<PageTitle>@L["bank_title"] – EduQuest</PageTitle>
+
+<div class="page">
+    <header class="page-header">
+        <h1>🗂️ @L["bank_title"]</h1>
+        <div class="row">
+            <button class="btn btn-primary" @onclick="NewQuestion">＋ @L["new_question"]</button>
+            <button class="btn btn-ghost" @onclick="() => showImport = true">📥 @L["import_csv"]</button>
+            <button class="btn btn-ghost" @onclick='() => Nav.NavigateTo("/profiles")'>← @L["back"]</button>
+        </div>
+    </header>
+
+    <form class="card filters" @onsubmit="() => LoadAsync(1)" @onsubmit:preventDefault="true">
+        <input class="input grow" type="search" placeholder="🔎 @L["search"]" @bind="search" />
+        <select class="input" @bind="subjectFilter">
+            <option value="">@L["all_subjects"]</option>
+            @foreach (var s in Subjects)
+            {
+                <option value="@s">@L.Subject(s)</option>
+            }
+        </select>
+        <select class="input" @bind="languageFilter">
+            <option value="">@L["all_languages"]</option>
+            <option value="@Lang.Fr">Français</option>
+            <option value="@Lang.En">English</option>
+            <option value="@Lang.Ar">العربية</option>
+        </select>
+        <button class="btn btn-secondary" type="submit">@L["search"]</button>
+    </form>
+
+    @if (page is null)
+    {
+        <div class="center"><div class="spinner"></div></div>
+    }
+    else
+    {
+        <div class="card">
+            <p class="muted small">@L.F("results_n", page.Total)</p>
+            <div class="table-scroll">
+                <table class="table">
+                    <thead>
+                        <tr><th></th><th>@L["prompt"]</th><th>@L["answer"]</th><th>@L["skill"]</th><th>@L["language"]</th><th>@L["difficulty"]</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var q in page.Items)
+                        {
+                            var item = q;
+                            <tr class="@(item.IsActive ? "" : "row-muted")">
+                                <td>@(item.Visual ?? "")</td>
+                                <td dir="auto">@item.Prompt</td>
+                                <td dir="auto"><strong>@item.CorrectAnswer</strong> <span class="muted small" dir="auto">/ @string.Join(" / ", item.Distractors)</span></td>
+                                <td class="small">@L.Subject(item.Subject) · @item.SkillCode</td>
+                                <td>@item.Language</td>
+                                <td>@item.MinDifficulty–@item.MaxDifficulty</td>
+                                <td class="nowrap">
+                                    <button class="btn btn-ghost btn-sm" @onclick="() => Edit(item)">✏️</button>
+                                    <button class="btn btn-danger-ghost btn-sm" @onclick="() => DeleteAsync(item.Id)">✕</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="row center">
+                <button class="btn btn-ghost btn-sm" disabled="@(page.Page <= 1)" @onclick="() => LoadAsync(page.Page - 1)">‹</button>
+                <span class="small">@L.F("page_n", page.Page, Math.Max(1, (page.Total + page.PageSize - 1) / page.PageSize))</span>
+                <button class="btn btn-ghost btn-sm" disabled="@(page.Page * page.PageSize >= page.Total)" @onclick="() => LoadAsync(page.Page + 1)">›</button>
+            </div>
+        </div>
+    }
+</div>
+
+@if (form is not null)
+{
+    <Modal Title="@(form.Id is null ? L["new_question"] : L["edit"])" OnClose="() => form = null" CloseOnBackdrop="false">
+        <form class="stack" @onsubmit="SaveAsync" @onsubmit:preventDefault="true">
+            <div class="row">
+                <label class="grow">@L["subject"]
+                    <select class="input" @bind="form.Subject" @bind:after="OnSubjectChanged">
+                        @foreach (var s in Subjects)
+                        {
+                            <option value="@s">@L.Subject(s)</option>
+                        }
+                    </select>
+                </label>
+                <label class="grow">@L["skill"]
+                    <select class="input" @bind="form.SkillCode">
+                        <option value="">—</option>
+                        @foreach (var sk in skills.Where(k => k.Subject == form.Subject))
+                        {
+                            <option value="@sk.Code">@sk.Emoji @sk.Name</option>
+                        }
+                    </select>
+                </label>
+                <label>@L["language"]
+                    <select class="input" @bind="form.Language">
+                        <option value="@Lang.Fr">FR</option>
+                        <option value="@Lang.En">EN</option>
+                        <option value="@Lang.Ar">AR</option>
+                    </select>
+                </label>
+            </div>
+            <div class="row">
+                <label>@L["min_diff"] <input class="input" type="number" min="1" max="10" @bind="form.Min" /></label>
+                <label>@L["max_diff"] <input class="input" type="number" min="1" max="10" @bind="form.Max" /></label>
+                <label class="grow">@L["visual"] <input class="input" @bind="form.Visual" maxlength="120" placeholder="🍎🍎 + 🍎" /></label>
+            </div>
+            <label>@L["prompt"] <input class="input" dir="auto" @bind="form.Prompt" maxlength="300" required /></label>
+            <label>@L["answer"] <input class="input" dir="auto" @bind="form.Answer" maxlength="80" required /></label>
+            <div class="row">
+                @for (var i = 0; i < 3; i++)
+                {
+                    var n = i;
+                    <label class="grow">@L.F("wrong_n", n + 1) <input class="input" dir="auto" @bind="form.Wrong[n]" maxlength="80" required /></label>
+                }
+            </div>
+            <label>@L["explanation"] <textarea class="input" dir="auto" rows="2" @bind="form.Explanation" maxlength="300"></textarea></label>
+            <label class="switch"><input type="checkbox" @bind="form.Active" /> @L["active"]</label>
+            @if (errors.Count > 0)
+            {
+                <ul class="text-error small">
+                    @foreach (var e in errors) { <li>@e</li> }
+                </ul>
+            }
+            <div class="row end">
+                <button type="button" class="btn btn-ghost" @onclick="() => form = null">@L["cancel"]</button>
+                <button type="submit" class="btn btn-primary" disabled="@busy">💾 @L["save"]</button>
+            </div>
+        </form>
+    </Modal>
+}
+
+@if (showImport)
+{
+    <Modal Title="@($"📥 {L["import_csv"]}")" OnClose="CloseImport">
+        <div class="stack">
+            <p class="small">@L["import_help"]</p>
+            <code class="code-block">subject;skill;language;min;max;prompt;visual;answer;wrong1;wrong2;wrong3;explanation</code>
+            <a class="small" href="api/admin/questions/template" @onclick="DownloadTemplateAsync" @onclick:preventDefault="true">⬇️ @L["download_template"]</a>
+            <input id="csv-file" type="file" accept=".csv,text/csv" class="input" />
+            <button class="btn btn-primary" disabled="@busy" @onclick="ImportAsync">@L["import_csv"]</button>
+            @if (importReport is not null)
+            {
+                <div class="banner @(importReport.Rejected == 0 ? "banner-quest" : "banner-zone")">
+                    @L.F("import_result", importReport.Created, importReport.Rejected)
+                </div>
+                @if (importReport.Errors.Count > 0)
+                {
+                    <ul class="small import-errors">
+                        @foreach (var e in importReport.Errors)
+                        {
+                            <li>@L.F("line_n", e.Line) : @e.Message</li>
+                        }
+                    </ul>
+                }
+            }
+        </div>
+    </Modal>
+}
+
+@code {
+    private static readonly SubjectKind[] Subjects = [SubjectKind.Math, SubjectKind.Language, SubjectKind.Logic, SubjectKind.Science];
+
+    private sealed class QuestionForm
+    {
+        public Guid? Id { get; init; }
+        public SubjectKind Subject { get; set; } = SubjectKind.Math;
+        public string SkillCode { get; set; } = string.Empty;
+        public Lang Language { get; set; } = Lang.Fr;
+        public int Min { get; set; } = 1;
+        public int Max { get; set; } = 10;
+        public string? Visual { get; set; }
+        public string Prompt { get; set; } = string.Empty;
+        public string Answer { get; set; } = string.Empty;
+        public string[] Wrong { get; } = ["", "", ""];
+        public string Explanation { get; set; } = string.Empty;
+        public bool Active { get; set; } = true;
+    }
+
+    private QuestionPageDto? page;
+    private List<SkillInfoDto> skills = [];
+    private QuestionForm? form;
+    private List<string> errors = [];
+    private ImportReportDto? importReport;
+    private bool showImport;
+    private bool busy;
+    private string? search;
+    private SubjectKind? subjectFilter;
+    private Lang? languageFilter;
+
+    protected override async Task OnInitializedAsync()
+    {
+        L.UsePreferred();
+        if (!Auth.IsAdmin || !Auth.ParentGatePassed)
+        {
+            Nav.NavigateTo(Auth.IsAuthenticated ? "/profiles" : "/", replace: true);
+            return;
+        }
+        try { skills = await Api.GetSkillsAsync(L.Lang); } catch (ApiException) { }
+        await LoadAsync(1);
+    }
+
+    private async Task LoadAsync(int pageNumber)
+    {
+        try { page = await Api.SearchQuestionsAsync(subjectFilter, languageFilter, search, pageNumber); }
+        catch (ApiException ex) { Toasts.Error(L.Error(ex)); page ??= new QuestionPageDto([], 0, 1, 20); }
+    }
+
+    private void NewQuestion()
+    {
+        errors = [];
+        form = new QuestionForm { Language = L.PreferredLang };
+    }
+
+    private void Edit(CustomQuestionDto q)
+    {
+        errors = [];
+        form = new QuestionForm
+        {
+            Id = q.Id, Subject = q.Subject, SkillCode = q.SkillCode, Language = q.Language, Min = q.MinDifficulty, Max = q.MaxDifficulty,
+            Visual = q.Visual, Prompt = q.Prompt, Answer = q.CorrectAnswer, Explanation = q.Explanation, Active = q.IsActive
+        };
+        for (var i = 0; i < 3 && i < q.Distractors.Count; i++) form.Wrong[i] = q.Distractors[i];
+    }
+
+    private void OnSubjectChanged()
+    {
+        if (form is not null && skills.All(k => k.Code != form.SkillCode || k.Subject != form.Subject)) form.SkillCode = string.Empty;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (form is null || busy) return;
+        busy = true;
+        errors = [];
+        try
+        {
+            var request = new UpsertQuestionRequest(form.Subject, form.SkillCode, form.Language, form.Min, form.Max, form.Prompt,
+                string.IsNullOrWhiteSpace(form.Visual) ? null : form.Visual, form.Answer, form.Wrong.ToList(), form.Explanation, form.Active);
+            if (form.Id is { } id) await Api.UpdateQuestionAsync(id, request);
+            else await Api.CreateQuestionAsync(request);
+            form = null;
+            Toasts.Success(L["saved"]);
+            await LoadAsync(page?.Page ?? 1);
+        }
+        catch (ApiException ex)
+        {
+            errors = ex.Message.Split("; ", StringSplitOptions.RemoveEmptyEntries).ToList();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task DeleteAsync(Guid id)
+    {
+        try
+        {
+            await Api.DeleteQuestionAsync(id);
+            await LoadAsync(page?.Page ?? 1);
+        }
+        catch (ApiException ex) { Toasts.Error(L.Error(ex)); }
+    }
+
+    private async Task ImportAsync()
+    {
+        if (busy) return;
+        busy = true;
+        try
+        {
+            var csv = await Ui.ReadFileAsync("csv-file");
+            if (string.IsNullOrWhiteSpace(csv)) { Toasts.Error(L["pick_file"]); return; }
+            importReport = await Api.ImportQuestionsAsync(csv);
+            await LoadAsync(1);
+        }
+        catch (ApiException ex) { Toasts.Error(L.Error(ex)); }
+        catch (Microsoft.JSInterop.JSException ex) { Toasts.Error(ex.Message); }
+        finally { busy = false; }
+    }
+
+    private Task DownloadTemplateAsync() =>
+        Ui.DownloadTextAsync("eduquest-questions-template.csv",
+            "subject;skill;language;min;max;prompt;visual;answer;wrong1;wrong2;wrong3;explanation\n" +
+            "Science;sci.space;En;2;6;Which planet do we live on?;🌍;Earth;Mars;Venus;Jupiter;Earth is the third planet from the Sun.\n" +
+            "Math;math.add_small;Fr;1;3;Combien font 2 + 3 ?;🍎🍎 + 🍎🍎🍎;5;4;6;7;On compte toutes les pommes.\n", "text/csv");
+
+    private void CloseImport()
+    {
+        showImport = false;
+        importReport = null;
+    }
+}

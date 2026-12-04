@@ -1,0 +1,60 @@
+# Full stack: API + Blazor client, PostgreSQL, and the .NET Aspire dashboard (traces, metrics, logs).
+#   docker compose up --build
+#   App:       http://localhost:8080
+#   Dashboard: http://localhost:18888   (OpenTelemetry: every request, challenge, hint and SQL query)
+services:
+  eduquest:
+    build: .
+    image: eduquest-island:latest
+    ports:
+      - "8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      # Change this secret before any real deployment (>= 32 characters).
+      Jwt__Key: "change-me-to-a-long-random-secret-of-at-least-32-chars"
+      Database__Provider: Postgres
+      Database__SeedDemoData: "true"
+      ConnectionStrings__Default: "Host=postgres;Database=eduquest;Username=eduquest;Password=eduquest"
+      Admin__Emails__0: "admin@eduquest.local"
+      # Optional AI companion (any OpenAI-compatible endpoint). Leave disabled for the offline hints.
+      Ai__Enabled: "false"
+      Ai__ApiKey: ""
+      OTEL_SERVICE_NAME: eduquest-api
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://aspire-dashboard:18889
+      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+    depends_on:
+      postgres:
+        condition: service_healthy
+      aspire-dashboard:
+        condition: service_started
+    # Readiness: GET /health (database reachable) · liveness: GET /health/live
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: eduquest
+      POSTGRES_USER: eduquest
+      POSTGRES_PASSWORD: eduquest
+    ports:
+      - "5432:5432"
+    volumes:
+      - eduquest-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eduquest -d eduquest"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  aspire-dashboard:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:9.5
+    environment:
+      # Local demo only: no login on the dashboard.
+      DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
+    ports:
+      - "18888:18888"
+    restart: unless-stopped
+
+volumes:
+  eduquest-pg:

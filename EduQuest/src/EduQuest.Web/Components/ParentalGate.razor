@@ -1,0 +1,31 @@
+@inject Localizer L
+
+<Modal Title="@($"🔐 {L["gate_title"]}")" OnClose="OnCancel">
+    <p>@L["gate_question"]</p>
+    <p class="gate-question">@a × @b = ?</p>
+    <form class="stack" @onsubmit="Validate" @onsubmit:preventDefault="true">
+        <input class="input big" type="number" inputmode="numeric" @bind="answer" autofocus />
+        @if (wrong)
+        {
+            <p class="text-error">@L["gate_wrong"]</p>
+        }
+        <button class="btn btn-primary" type="submit">@L["gate_validate"]</button>
+    </form>
+</Modal>
+
+@code {
+    [Parameter] public EventCallback OnPassed { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    // A multiplication young children cannot solve, as recommended for kids' apps (parental gate).
+    private readonly int a = Random.Shared.Next(12, 20);
+    private readonly int b = Random.Shared.Next(3, 10);
+    private int? answer;
+    private bool wrong;
+
+    private async Task Validate()
+    {
+        if (answer == a * b) await OnPassed.InvokeAsync();
+        else wrong = true;
+    }
+}

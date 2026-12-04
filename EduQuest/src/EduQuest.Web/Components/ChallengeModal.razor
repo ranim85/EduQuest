@@ -1,0 +1,290 @@
+@inject ApiClient Api
+@inject GameAudio Audio
+@inject Localizer L
+@inject ToastService Toasts
+
+<div class="modal-backdrop challenge-backdrop">
+    <div class="challenge-panel subject-@Challenge.Subject.ToString().ToLowerInvariant()" role="dialog" aria-modal="true"
+         aria-labelledby="question-prompt" tabindex="-1" @ref="panel" @onkeydown="OnKeyDownAsync">
+        <header class="challenge-header">
+            <div>
+                <div class="challenge-zone">@Challenge.ZoneName · Station @(Challenge.StationIndex + 1)</div>
+                <div class="muted small">@L.Subject(Challenge.Subject) · @L["difficulty"] @Challenge.Difficulty/10</div>
+            </div>
+            @if (result is null)
+            {
+                <button class="icon-btn" aria-label="@L["close"]" @onclick="() => OnFinished.InvokeAsync(null)">✕</button>
+            }
+        </header>
+
+        @if (result is null)
+        {
+            var q = Current;
+            <div class="progress-dots">
+                @for (var i = 0; i < Challenge.Questions.Count; i++)
+                {
+                    var state = i < answers.Count ? (answers[i] ? "ok" : "ko") : i == index ? "current" : "";
+                    <span class="dot @state"></span>
+                }
+            </div>
+
+            <div class="question-card">
+                <div class="question-meta">
+                    <span class="badge">@L.F("question_x_of_y", index + 1, Challenge.Questions.Count)</span>
+                    @if (q.IsReview || (q.Subject != Challenge.Subject && Challenge.Subject != SubjectKind.Mixed))
+                    {
+                        <span class="badge review">🔁 @L.F("review_badge", q.SkillName ?? L.Subject(q.Subject))</span>
+                    }
+                    else if (!string.IsNullOrEmpty(q.SkillName))
+                    {
+                        <span class="badge skill">@q.SkillName</span>
+                    }
+                    <button class="btn btn-ghost btn-sm" @onclick="SpeakCurrentAsync">@L["listen"]</button>
+                    @if (feedback is null)
+                    {
+                        <button class="btn btn-ghost btn-sm hint-btn" disabled="@(hintBusy || hints.ContainsKey(index))" @onclick="AskHintAsync">
+                            @(hintBusy ? L["hint_loading"] : L["hint"])
+                        </button>
+                    }
+                </div>
+                @if (!string.IsNullOrEmpty(q.Visual))
+                {
+                    @* Math visuals and sequences always read left-to-right, even in Arabic. *@
+                    <div class="question-visual @(q.Visual.Length > 18 ? "long" : "")" dir="ltr">@q.Visual</div>
+                }
+                <h2 class="question-prompt" id="question-prompt">@q.Prompt</h2>
+                @if (hints.TryGetValue(index, out var hint) && feedback is null)
+                {
+                    <div class="hint-bubble" role="status">
+                        <span aria-hidden="true">🦜</span>
+                        <span>@hint</span>
+                    </div>
+                }
+
+                <div class="options-grid">
+                    @for (var i = 0; i < q.Options.Count; i++)
+                    {
+                        var option = i;
+                        <button class="option-btn option-@option @OptionState(option)" disabled="@(feedback is not null || busy)"
+                                @onclick="() => ChooseAsync(option)">
+                            <span class="option-key" aria-hidden="true">@(option + 1)</span>
+                            <bdi>@q.Options[option]</bdi>
+                        </button>
+                    }
+                </div>
+                <p class="muted small center keyboard-tip">@L["keyboard_tip"]</p>
+
+                @if (feedback is not null)
+                {
+                    <div class="feedback @(feedback.IsCorrect ? "good" : "bad")">
+                        <strong>@feedbackTitle</strong>
+                        <span>@feedback.Explanation</span>
+                    </div>
+                    <button class="btn btn-primary btn-lg" disabled="@busy" @onclick="NextAsync">
+                        @(index < Challenge.Questions.Count - 1 ? L["continue"] : L["see_results"])
+                    </button>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="results">
+                <div class="results-stars">
+                    @for (var i = 0; i < 3; i++)
+                    {
+                        <span class="star @(i < result.Stars ? "filled" : "")" style="animation-delay:@(i * 250)ms">★</span>
+                    }
+                </div>
+                <h2>@(L[$"result_{result.Stars}"])</h2>
+                <p class="muted">@L.F("score", result.Correct, result.Total)</p>
+
+                <div class="reward-tiles">
+                    <div class="reward-tile">
+                        <span class="reward-value">+@(result.CoinsEarned + result.BonusCoins) 🪙</span>
+                        <span class="muted small">@L["coins_earned"] @(result.BonusCoins > 0 ? $"(+{result.BonusCoins} {L["bonus"]})" : "")</span>
+                    </div>
+                    <div class="reward-tile">
+                        <span class="reward-value">+@result.XpEarned ✨</span>
+                        <span class="muted small">@L["xp_earned"]</span>
+                    </div>
+                </div>
+
+                @if (result.LeveledUp)
+                {
+                    <div class="banner banner-level">🎊 @L.F("level_up", result.NewLevel)</div>
+                }
+                @if (result.KeyEarned)
+                {
+                    <div class="banner banner-key">🗝️ @L.F("key_earned", result.KeysEarned)</div>
+                }
+                @if (result.DailyQuestCompleted)
+                {
+                    <div class="banner banner-quest">🧭 @L["quest_done"]</div>
+                }
+                @foreach (var zone in result.UnlockedZones)
+                {
+                    <div class="banner banner-zone">🗺️ @L.F("zone_unlocked", zone)</div>
+                }
+                @foreach (var a in result.NewAchievements)
+                {
+                    <div class="banner banner-trophy">@a.Emoji <strong>@L["new_trophy"] :</strong> @a.Name (+@a.RewardCoins 🪙)</div>
+                }
+
+                <button class="btn btn-primary btn-lg" @onclick="() => OnFinished.InvokeAsync(result)">@L["back_island"]</button>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ChallengeDto Challenge { get; set; } = default!;
+    [Parameter] public Guid PlayerId { get; set; }
+    /// <summary>Invoked with the result, or null when the child leaves before the end.</summary>
+    [Parameter] public EventCallback<ChallengeResultDto?> OnFinished { get; set; }
+
+    private int index;
+    private int? selected;
+    private bool busy;
+    private AnswerResultDto? feedback;
+    private ChallengeResultDto? result;
+    private string feedbackTitle = string.Empty;
+    private readonly List<bool> answers = [];
+    private readonly Dictionary<int, string> hints = [];
+    private bool hintBusy;
+    private ElementReference panel;
+
+    private QuestionDto Current => Challenge.Questions[index];
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try { await panel.FocusAsync(); } catch (Microsoft.JSInterop.JSException) { }
+        if (Challenge.ReadAloud) await SpeakCurrentAsync();
+    }
+
+    /// <summary>Keyboard play: 1–4 pick an answer, Enter continues, H asks for a hint.</summary>
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (result is not null) return;
+        if (feedback is null && e.Key is "1" or "2" or "3" or "4")
+        {
+            var option = e.Key[0] - '1';
+            if (option < Current.Options.Count) await ChooseAsync(option);
+        }
+        else if (feedback is not null && e.Key is "Enter" or " ")
+        {
+            await NextAsync();
+        }
+        else if (feedback is null && e.Key is "h" or "H")
+        {
+            await AskHintAsync();
+        }
+    }
+
+    /// <summary>Asks the companion (AI when configured, offline otherwise). One hint per question, server-enforced.</summary>
+    private async Task AskHintAsync()
+    {
+        if (hintBusy || hints.ContainsKey(index) || feedback is not null) return;
+        hintBusy = true;
+        try
+        {
+            var hint = await Api.GetHintAsync(PlayerId, Challenge.SessionId, Current.Index);
+            hints[index] = hint.Text;
+            if (Challenge.ReadAloud) await Audio.SpeakAsync(hint.Text, L.Lang);
+        }
+        catch (ApiException ex) when (ex.Code == "challenge.hint_used")
+        {
+            hints[index] = L["hint_used"];
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+        }
+        finally
+        {
+            hintBusy = false;
+        }
+    }
+
+    private string OptionState(int option)
+    {
+        if (feedback is null) return selected == option ? "is-selected" : string.Empty;
+        if (option == feedback.CorrectIndex) return "is-correct";
+        return option == selected ? "is-wrong" : "is-dim";
+    }
+
+    private async Task ChooseAsync(int option)
+    {
+        if (busy || feedback is not null) return;
+        busy = true;
+        selected = option;
+        try
+        {
+            feedback = await Api.AnswerAsync(PlayerId, Challenge.SessionId, Current.Index, option);
+            answers.Add(feedback.IsCorrect);
+            feedbackTitle = feedback.IsCorrect ? L[$"correct_{Random.Shared.Next(1, 4)}"] : L["wrong"];
+            await Audio.PlayAsync(feedback.IsCorrect ? "correct" : "wrong");
+            if (Challenge.ReadAloud) await Audio.SpeakAsync($"{feedbackTitle} {feedback.Explanation}", L.Lang);
+        }
+        catch (ApiException ex)
+        {
+            selected = null;
+            Toasts.Error(L.Error(ex));
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task NextAsync()
+    {
+        if (index < Challenge.Questions.Count - 1)
+        {
+            index++;
+            feedback = null;
+            selected = null;
+            if (Challenge.ReadAloud) await SpeakCurrentAsync();
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            await Audio.StopSpeakingAsync();
+            result = await Api.CompleteChallengeAsync(PlayerId, Challenge.SessionId);
+            await Audio.PlayAsync(result.LeveledUp ? "levelUp" : "chest");
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+            await OnFinished.InvokeAsync(null);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private Task SpeakCurrentAsync() => Audio.SpeakAsync(SpeechText(Current), L.Lang);
+
+    /// <summary>Makes math symbols pronounceable by the speech engine.</summary>
+    private string SpeechText(QuestionDto q)
+    {
+        if (L.Lang == Lang.Ar)
+        {
+            var t = q.Visual is { } v && v.Any(char.IsLetterOrDigit) ? $"{q.Prompt} {v}" : q.Prompt;
+            return t.Replace("×", " ضرب ").Replace("÷", " قسمة ").Replace("−", " ناقص ").Replace("+", " زائد ").Replace("= ?", " يساوي كم؟");
+        }
+        var en = L.Lang == Lang.En;
+        var visual = q.Visual ?? string.Empty;
+        var hasLetters = visual.Any(char.IsLetterOrDigit);
+        var text = hasLetters ? $"{q.Prompt} {visual}" : q.Prompt;
+        return text
+            .Replace("×", en ? " times " : " fois ")
+            .Replace("÷", en ? " divided by " : " divisé par ")
+            .Replace("−", en ? " minus " : " moins ")
+            .Replace("+", en ? " plus " : " plus ")
+            .Replace("= ?", en ? " equals what?" : " égale combien ?");
+    }
+}

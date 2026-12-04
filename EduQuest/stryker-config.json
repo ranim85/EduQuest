@@ -1,0 +1,21 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stryker-mutator/stryker-net/master/src/Stryker.Core/Stryker.Core/assets/stryker-config.schema.json",
+  "stryker-config": {
+    "solution": "EduQuest.sln",
+    "project": "EduQuest.Domain.csproj",
+    "test-projects": [
+      "tests/EduQuest.Domain.Tests/EduQuest.Domain.Tests.csproj",
+      "tests/EduQuest.Application.Tests/EduQuest.Application.Tests.csproj"
+    ],
+    "mutate": [
+      "**/Rules/*.cs",
+      "**/Entities/*.cs",
+      "!**/Catalog/*.cs"
+    ],
+    "reporters": [ "html", "progress", "markdown" ],
+    "mutation-level": "Standard",
+    "thresholds": { "high": 85, "low": 70, "break": 60 },
+    "concurrency": 4,
+    "ignore-methods": [ "*ToString", "*Log*" ]
+  }
+}

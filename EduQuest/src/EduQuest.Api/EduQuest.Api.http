@@ -1,0 +1,64 @@
+### EduQuest API – manual requests (Visual Studio / Rider / VS Code REST Client)
+@host = http://localhost:5180
+
+### Login with the seeded demo family
+# @name login
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "demo@eduquest.local", "password": "Demo1234!" }
+
+###
+@token = {{login.response.body.token}}
+
+### List child profiles
+# @name players
+GET {{host}}/api/players
+Authorization: Bearer {{token}}
+
+###
+@playerId = {{players.response.body.$[0].id}}
+
+### Game state (island, zones, stations, wallet)
+GET {{host}}/api/players/{{playerId}}/state
+Authorization: Bearer {{token}}
+
+### Start a challenge on the first station of Number Beach
+# @name challenge
+POST {{host}}/api/players/{{playerId}}/challenges
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "zoneCode": "beach", "stationIndex": 0 }
+
+###
+@sessionId = {{challenge.response.body.sessionId}}
+
+### Answer question 0 with option 1
+POST {{host}}/api/players/{{playerId}}/challenges/{{sessionId}}/answers
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "questionIndex": 0, "answerIndex": 1 }
+
+### Complete the challenge and get rewards
+POST {{host}}/api/players/{{playerId}}/challenges/{{sessionId}}/complete
+Authorization: Bearer {{token}}
+
+### Shop
+GET {{host}}/api/players/{{playerId}}/shop
+Authorization: Bearer {{token}}
+
+### Buy the blue cap
+POST {{host}}/api/players/{{playerId}}/shop/purchase
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "code": "cap_blue" }
+
+### Parent dashboard statistics
+GET {{host}}/api/players/{{playerId}}/stats
+Authorization: Bearer {{token}}
+
+### Health
+GET {{host}}/health

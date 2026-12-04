@@ -1,0 +1,38 @@
+@inject ApiClient Api
+@inject Localizer L
+@inject ToastService Toasts
+
+<Modal Title="@($"🏆 {L["trophies_title"]}")" OnClose="OnClose" CssClass="wide">
+    @if (items is null)
+    {
+        <div class="center"><div class="spinner"></div></div>
+    }
+    else
+    {
+        <p class="muted">@L.F("unlocked_count", items.Count(i => i.IsUnlocked), items.Count)</p>
+        <div class="trophy-grid">
+            @foreach (var a in items.OrderByDescending(i => i.IsUnlocked))
+            {
+                <div class="trophy @(a.IsUnlocked ? "unlocked" : "locked")">
+                    <div class="trophy-emoji">@(a.IsUnlocked ? a.Emoji : "❔")</div>
+                    <strong>@a.Name</strong>
+                    <span class="muted small">@a.Description</span>
+                    <span class="pill small">+@a.RewardCoins 🪙</span>
+                </div>
+            }
+        </div>
+    }
+</Modal>
+
+@code {
+    [Parameter] public Guid PlayerId { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private List<AchievementDto>? items;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { items = await Api.GetAchievementsAsync(PlayerId); }
+        catch (ApiException ex) { Toasts.Error(L.Error(ex)); items = []; }
+    }
+}

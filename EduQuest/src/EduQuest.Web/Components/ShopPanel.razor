@@ -1,0 +1,109 @@
+@inject ApiClient Api
+@inject GameAudio Audio
+@inject Localizer L
+@inject ToastService Toasts
+
+<Modal Title="@($"🛍️ {L["shop_title"]}")" OnClose="OnClose" CssClass="wide">
+    @if (shop is null)
+    {
+        <div class="center"><div class="spinner"></div></div>
+    }
+    else
+    {
+        <div class="shop-wallet">
+            <span class="pill">🪙 @shop.Coins</span>
+            <span class="pill">🏅 @L["level"] @shop.Level</span>
+        </div>
+        <div class="tabs scroll">
+            <button class="tab @(filter is null ? "active" : "")" @onclick="() => filter = null">@L["all"]</button>
+            @foreach (var slot in Enum.GetValues<SlotKind>())
+            {
+                var s = slot;
+                <button class="tab @(filter == s ? "active" : "")" @onclick="() => filter = s">@L.Slot(s)</button>
+            }
+        </div>
+        <div class="shop-grid">
+            @foreach (var item in shop.Items.Where(i => filter is null || i.Slot == filter))
+            {
+                var it = item;
+                <div class="shop-item rarity-@it.Rarity.ToString().ToLowerInvariant() @(it.IsEquipped ? "equipped" : "")">
+                    <div class="shop-emoji">@it.Emoji</div>
+                    <div class="shop-name">@it.Name</div>
+                    <div class="rarity-badge">@(L[$"rarity_{it.Rarity.ToString().ToLowerInvariant()}"])</div>
+                    @if (it.IsOwned)
+                    {
+                        @if (it.IsEquipped)
+                        {
+                            <button class="btn btn-ghost btn-sm" disabled="@busy" @onclick="() => UnequipAsync(it)">@L["unequip"]</button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-secondary btn-sm" disabled="@busy" @onclick="() => EquipAsync(it)">@L["equip"]</button>
+                        }
+                    }
+                    else if (it.IsLevelLocked)
+                    {
+                        <button class="btn btn-sm" disabled>🔒 @L.F("level_n", it.RequiredLevel)</button>
+                    }
+                    else
+                    {
+                        <button class="btn btn-primary btn-sm" disabled="@(busy || !it.CanAfford)" @onclick="() => BuyAsync(it)">
+                            @L["buy"] · @it.Price 🪙
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+    }
+</Modal>
+
+@code {
+    [Parameter] public Guid PlayerId { get; set; }
+    [Parameter] public EventCallback<PurchaseResultDto> OnChanged { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ShopDto? shop;
+    private SlotKind? filter;
+    private bool busy;
+
+    protected override Task OnInitializedAsync() => ReloadAsync();
+
+    private async Task ReloadAsync()
+    {
+        try { shop = await Api.GetShopAsync(PlayerId); }
+        catch (ApiException ex) { Toasts.Error(L.Error(ex)); }
+    }
+
+    private Task BuyAsync(ShopItemDto item) => RunAsync(async () =>
+    {
+        var result = await Api.PurchaseAsync(PlayerId, item.Code);
+        await Audio.PlayAsync("purchase");
+        Toasts.Reward(L.F("bought", item.Name), item.Emoji);
+        foreach (var a in result.NewAchievements) Toasts.Reward($"{L["new_trophy"]} : {a.Name}", a.Emoji);
+        return result;
+    });
+
+    private Task EquipAsync(ShopItemDto item) => RunAsync(() => Api.EquipAsync(PlayerId, item.Code));
+
+    private Task UnequipAsync(ShopItemDto item) => RunAsync(() => Api.UnequipAsync(PlayerId, item.Slot));
+
+    private async Task RunAsync(Func<Task<PurchaseResultDto>> action)
+    {
+        busy = true;
+        try
+        {
+            var result = await action();
+            await Audio.PlayAsync("click");
+            await OnChanged.InvokeAsync(result);
+            await ReloadAsync();
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

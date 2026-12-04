@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="description" content="EduQuest Island – an educational 3D adventure for children aged 4 to 12." />
+    <meta name="theme-color" content="#1fa6d6" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="EduQuest" />
+    <title>EduQuest Island</title>
+    <base href="/" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icons/icon-192.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700;800&family=Lexend:wght@400;600&family=Noto+Sans+Arabic:wght@400;700&display=swap" />
+    <link rel="stylesheet" href="css/app.css" />
+</head>
+<body>
+    <div id="app">
+        <div class="boot-screen">
+            <div class="hero-island">🏝️</div>
+            <div class="spinner"></div>
+            <p>EduQuest Island</p>
+        </div>
+    </div>
+
+    <div id="blazor-error-ui">
+        Une erreur est survenue / An unhandled error has occurred.
+        <a href="." class="reload">Recharger / Reload</a>
+        <span class="dismiss">✕</span>
+    </div>
+    <script src="_framework/blazor.webassembly.js"></script>
+    <script>
+        // PWA: installable and opens offline after the first visit (the API itself still needs the network).
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => navigator.serviceWorker.register('service-worker.js').catch(() => { }));
+        }
+    </script>
+</body>
+</html>

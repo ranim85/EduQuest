@@ -1,0 +1,390 @@
+@page "/play/{PlayerId:guid}"
+@implements IAsyncDisposable
+@inject ApiClient Api
+@inject AuthSession Auth
+@inject WorldInterop World
+@inject GameAudio Audio
+@inject Localizer L
+@inject ToastService Toasts
+@inject NavigationManager Nav
+@inject UiPreferences Ui
+
+<PageTitle>EduQuest Island</PageTitle>
+
+<div class="world-container">
+    <canvas @ref="canvas" class="world-canvas" tabindex="0"></canvas>
+
+    @if (state is null)
+    {
+        <div class="world-loading">
+            <div class="hero-island">🏝️</div>
+            <div class="spinner"></div>
+            <p>@L["loading_world"]</p>
+        </div>
+    }
+    else
+    {
+        <!-- Player card -->
+        <div class="hud hud-top-left">
+            <div class="hud-card">
+                <span class="avatar-bubble sm" style="background:@state.AvatarColor">@state.DisplayName[..1].ToUpperInvariant()</span>
+                <div class="hud-player">
+                    <strong>@state.DisplayName</strong>
+                    <span class="small">🏅 @L["level"] @state.Level</span>
+                    <div class="xp-bar" title="@state.Xp XP">
+                        <div class="xp-fill" style="width:@XpPercent%"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="hud-chip small @(state.DailyQuestDone ? "done" : "")" title="@L["quest_hint"]">
+                🧭 @L.F("quest_progress", state.DailyQuestProgress, state.DailyQuestTarget) @(state.DailyQuestDone ? "✓" : "")
+            </div>
+            <div class="hud-chip small">🗝️ @L.F("keys_progress", state.KeysEarned, state.KeysTotal)</div>
+            @if (state.Recommended is { } rec && challenge is null)
+            {
+                <button class="hud-chip small guide-btn" @onclick="() => TeleportAsync(rec.ZoneCode)">
+                    💡 @L.F("guide_next", rec.ZoneName, rec.StationIndex + 1)
+                </button>
+            }
+            @if (state.ReviewsDueToday > 0)
+            {
+                <div class="hud-chip small" title="@L["reviews_tip"]">🔁 @L.F("reviews_due", state.ReviewsDueToday)</div>
+            }
+            @if (state.DailyLimitMinutes > 0)
+            {
+                <div class="hud-chip small">⏱️ @L.F("daily_limit_info", playtimeMinutes, state.DailyLimitMinutes)</div>
+            }
+            @foreach (var a in state.Assignments)
+            {
+                <div class="hud-chip small homework @(a.Done >= a.Target ? "done" : "")" title="@L.F("due_on", a.DueDate.ToString("dd/MM"))">
+                    📒 @a.Title · @L.Subject(a.Subject) · @Math.Min(a.Done, a.Target)/@a.Target @(a.Done >= a.Target ? "✓" : "")
+                </div>
+            }
+        </div>
+
+        <!-- Wallet -->
+        <div class="hud hud-top-right">
+            <div class="hud-chip big">🪙 <strong>@state.Coins</strong></div>
+            <div class="hud-chip big">⭐ <strong>@state.TotalStars</strong></div>
+        </div>
+
+        <!-- Action bar -->
+        <nav class="hud hud-actions">
+            <button class="hud-btn" @onclick='() => OpenPanel("shop")'><span>🛍️</span><small>@L["shop"]</small></button>
+            <button class="hud-btn" @onclick='() => OpenPanel("trophies")'><span>🏆</span><small>@L["trophies"]</small></button>
+            <button class="hud-btn" @onclick='() => OpenPanel("map")'><span>🗺️</span><small>@L["map"]</small></button>
+            <button class="hud-btn @(state.DailyChestAvailable ? "pulse" : "dim")" disabled="@(!state.DailyChestAvailable)" @onclick="ClaimChestAsync">
+                <span>🎁</span><small>@L["chest"]</small>
+            </button>
+            <button class="hud-btn" @onclick="ToggleSoundAsync"><span>@(Audio.Muted ? "🔇" : "🔊")</span><small>@L["sound"]</small></button>
+            <button class="hud-btn" @onclick='() => OpenPanel("help")'><span>❓</span><small>@L["help"]</small></button>
+            <button class="hud-btn" @onclick="QuitAsync"><span>🚪</span><small>@L["quit"]</small></button>
+        </nav>
+
+        <!-- Contextual interaction -->
+        @if (near is { } n && challenge is null && panel is null)
+        {
+            <div class="hud hud-interact">
+                @if (n.CanPlay)
+                {
+                    <button class="btn btn-primary btn-xl bounce" @onclick="() => StartChallengeAsync(n.Zone, n.Index)">
+                        @L.F("play_station", n.Index + 1) <kbd>E</kbd>
+                    </button>
+                }
+                else
+                {
+                    <div class="hud-chip">@L["station_locked"]</div>
+                }
+            </div>
+        }
+    }
+
+    @if (challenge is not null)
+    {
+        <ChallengeModal Challenge="challenge" PlayerId="PlayerId" OnFinished="OnChallengeFinishedAsync" />
+    }
+
+    @switch (panel)
+    {
+        case "shop":
+            <ShopPanel PlayerId="PlayerId" OnChanged="OnShopChangedAsync" OnClose="ClosePanelAsync" />
+            break;
+        case "trophies":
+            <AchievementsPanel PlayerId="PlayerId" OnClose="ClosePanelAsync" />
+            break;
+        case "map":
+            <MapPanel Zones="state!.Zones" KeysEarned="state.KeysEarned" RecommendedZone="@state.Recommended?.ZoneCode" OnTeleport="TeleportAsync" OnClose="ClosePanelAsync" />
+            break;
+        case "help":
+            <Modal Title="@($"❓ {L["help_title"]}")" OnClose="ClosePanelAsync">
+                <ul class="help-list">
+                    <li>🕹️ @L["help_move"]</li>
+                    <li>🏃 @L["help_run"]</li>
+                    <li>🎥 @L["help_camera"]</li>
+                    <li>💎 @L["help_play"]</li>
+                    <li>🎯 @L["help_goal"]</li>
+                </ul>
+            </Modal>
+            break;
+    }
+
+    @if (playtimeLocked)
+    {
+        <Modal Title="@($"🌙 {L["playtime_over_title"]}")" CloseOnBackdrop="false">
+            <p>@L["playtime_over_text"]</p>
+            <button class="btn btn-primary btn-lg" @onclick="QuitAsync">@L["back_profiles"]</button>
+        </Modal>
+    }
+</div>
+
+@code {
+    [Parameter] public Guid PlayerId { get; set; }
+
+    private ElementReference canvas;
+    private DotNetObjectReference<Play>? selfRef;
+    private readonly CancellationTokenSource cts = new();
+
+    private GameStateDto? state;
+    private ChallengeDto? challenge;
+    private string? panel;
+    private bool worldStarted;
+    private bool startingChallenge;
+    private bool playtimeLocked;
+    private int playtimeMinutes;
+    private (string Zone, int Index, bool CanPlay)? near;
+
+    private int XpPercent => state is null || state.XpNextLevel <= state.XpLevelStart
+        ? 100
+        : Math.Clamp((state.Xp - state.XpLevelStart) * 100 / (state.XpNextLevel - state.XpLevelStart), 0, 100);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated)
+        {
+            Nav.NavigateTo("/", replace: true);
+            return;
+        }
+        try
+        {
+            state = await Api.GetStateAsync(PlayerId);
+            L.Use(state.Language);
+            await Ui.ApplyAccessibilityAsync(state.Accessibility);   // font, contrast, motion, text size of this child
+            playtimeMinutes = state.PlaytimeMinutesToday;
+            playtimeLocked = state.IsPlaytimeLocked;
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+            Nav.NavigateTo("/profiles", replace: true);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (state is null || worldStarted) return;
+        worldStarted = true;
+        selfRef = DotNetObjectReference.Create(this);
+        await World.InitAsync(canvas, selfRef, state);
+        if (playtimeLocked) await World.SetInputEnabledAsync(false);
+        _ = PlaytimeHeartbeatAsync(cts.Token);
+    }
+
+    // ------------------------------------------------------------ callbacks from world.js
+
+    [JSInvokable]
+    public Task OnWorldReady()
+    {
+        if (state is not null && !playtimeLocked) Toasts.Show(L.F("welcome", state.DisplayName), "🏝️");
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task OnNearStation(string? zoneCode, int index, bool canPlay)
+    {
+        near = zoneCode is null ? null : (zoneCode, index, canPlay);
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnStationActivated(string zoneCode, int index) => InvokeAsync(() => StartChallengeAsync(zoneCode, index));
+
+    [JSInvokable]
+    public async Task OnCoinCollected(string key)
+    {
+        if (state is null) return;
+        try
+        {
+            var before = state.Coins;
+            var result = await Api.CollectCoinAsync(PlayerId, key);
+            if (!result.Collected) return;
+            state = state with
+            {
+                Coins = result.Coins,
+                WorldCoinsCollectedToday = state.WorldCoinsCollectedToday.Append(key).ToList()
+            };
+            Toasts.Show(L.F("coin_collected", result.Coins - before, result.CollectedToday, result.MaxPerDay), "🪙", ToastKind.Reward, 1800);
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (ApiException)
+        {
+            // Coins are a bonus: never interrupt the game for them.
+        }
+    }
+
+    [JSInvokable]
+    public Task OnLockedZoneTouched(string zoneCode)
+    {
+        var zone = state?.Zones.FirstOrDefault(z => z.Code == zoneCode);
+        if (zone is null) return Task.CompletedTask;
+        var message = zone.RequiredKeys > 0
+            ? L.F("zone_locked_keys", zone.Name, state!.KeysEarned, zone.RequiredKeys)
+            : L.F("zone_locked", zone.RequiredLevel, zone.Name);
+        Toasts.Show(message, zone.RequiredKeys > 0 ? "🗝️" : "🔒", ToastKind.Warning);
+        return Task.CompletedTask;
+    }
+
+    // ------------------------------------------------------------ challenges
+
+    private async Task StartChallengeAsync(string zoneCode, int index)
+    {
+        if (startingChallenge || challenge is not null || panel is not null || playtimeLocked) return;
+        startingChallenge = true;
+        try
+        {
+            await World.SetInputEnabledAsync(false);
+            await Audio.PlayAsync("click");
+            challenge = await Api.StartChallengeAsync(PlayerId, zoneCode, index);
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+            if (ex.Code == "player.playtime_exceeded") playtimeLocked = true;
+            else await World.SetInputEnabledAsync(true);
+        }
+        finally
+        {
+            startingChallenge = false;
+        }
+        StateHasChanged();
+    }
+
+    private async Task OnChallengeFinishedAsync(ChallengeResultDto? result)
+    {
+        challenge = null;
+        await Audio.StopSpeakingAsync();
+        if (result is not null)
+        {
+            await RefreshStateAsync();
+            if (result.Stars > 0) await World.CelebrateAsync(result.Stars);
+        }
+        if (!playtimeLocked) await World.SetInputEnabledAsync(true);
+    }
+
+    private async Task RefreshStateAsync()
+    {
+        try
+        {
+            state = await Api.GetStateAsync(PlayerId);
+            await World.UpdateStateAsync(state);
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+        }
+    }
+
+    // ------------------------------------------------------------ panels
+
+    private async Task OpenPanel(string name)
+    {
+        panel = name;
+        await Audio.PlayAsync("click");
+        await World.SetInputEnabledAsync(false);
+    }
+
+    private async Task ClosePanelAsync()
+    {
+        panel = null;
+        if (!playtimeLocked) await World.SetInputEnabledAsync(true);
+    }
+
+    private async Task OnShopChangedAsync(PurchaseResultDto result)
+    {
+        if (state is null) return;
+        state = state with { Coins = result.Coins, Equipped = result.Equipped };
+        await World.SetAvatarAsync(state.AvatarColor, result.Equipped);
+    }
+
+    private async Task TeleportAsync(string zoneCode)
+    {
+        await ClosePanelAsync();
+        await World.TeleportAsync(zoneCode);
+    }
+
+    private async Task ClaimChestAsync()
+    {
+        try
+        {
+            var result = await Api.ClaimDailyChestAsync(PlayerId);
+            await Audio.PlayAsync("chest");
+            Toasts.Reward(L.F("chest_opened", result.CoinsEarned, result.StreakDays), "🎁");
+            foreach (var a in result.NewAchievements) Toasts.Reward($"{L["new_trophy"]} : {a.Name}", a.Emoji);
+            await World.CelebrateAsync(1);
+            await RefreshStateAsync();
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+        }
+    }
+
+    private async Task ToggleSoundAsync() => await Audio.ToggleMuteAsync();
+
+    private Task QuitAsync()
+    {
+        Nav.NavigateTo("/profiles");
+        return Task.CompletedTask;
+    }
+
+    // ------------------------------------------------------------ parental screen-time limit
+
+    private async Task PlaytimeHeartbeatAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(60));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                try
+                {
+                    var status = await Api.AddPlaytimeAsync(PlayerId, 60);
+                    playtimeMinutes = status.MinutesToday;
+                    if (status.IsLocked && !playtimeLocked)
+                    {
+                        playtimeLocked = true;
+                        await World.SetInputEnabledAsync(false);
+                    }
+                    await InvokeAsync(StateHasChanged);
+                }
+                catch (ApiException)
+                {
+                    // transient network error: try again on the next tick
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await cts.CancelAsync();
+        cts.Dispose();
+        await World.DestroyAsync();
+        await Audio.StopSpeakingAsync();
+        selfRef?.Dispose();
+        L.UsePreferred();
+        await Ui.ResetAccessibilityAsync();
+    }
+}

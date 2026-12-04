@@ -1,0 +1,21 @@
+{
+  "name": "EduQuest Island",
+  "short_name": "EduQuest",
+  "description": "An educational 3D island adventure: maths, reading, logic and science for children aged 4 to 12.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b3d5c",
+  "theme_color": "#1fa6d6",
+  "lang": "fr",
+  "dir": "auto",
+  "categories": ["education", "games", "kids"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

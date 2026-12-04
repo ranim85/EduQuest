@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Use cases. Depends only on Domain + Contracts; infrastructure is reached through interfaces. -->
+  <PropertyGroup>
+    <RootNamespace>EduQuest.Application</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\EduQuest.Domain\EduQuest.Domain.csproj" />
+    <ProjectReference Include="..\EduQuest.Contracts\EduQuest.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="EduQuest.Application.Tests" />
+  </ItemGroup>
+</Project>

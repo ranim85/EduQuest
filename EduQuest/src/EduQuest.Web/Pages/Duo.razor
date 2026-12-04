@@ -1,0 +1,198 @@
+@page "/duo"
+@inject ApiClient Api
+@inject AuthSession Auth
+@inject GameAudio Audio
+@inject Localizer L
+@inject ToastService Toasts
+@inject NavigationManager Nav
+
+<PageTitle>@L["duo_title"] – EduQuest</PageTitle>
+
+@*
+    "Fair duo" (hot-seat): two children share one device and take turns. Each child plays HIS OWN challenge at HIS OWN
+    level (the server adapts difficulty per profile), and the score is a team score: siblings of different ages
+    cooperate instead of competing on unequal terms. Everything reuses the regular, server-authoritative endpoints.
+*@
+<div class="page narrow">
+    <header class="page-header">
+        <h1>🤝 @L["duo_title"]</h1>
+        <button class="btn btn-ghost" @onclick='() => Nav.NavigateTo("/profiles")'>← @L["back"]</button>
+    </header>
+
+    @if (players is null)
+    {
+        <div class="center"><div class="spinner"></div></div>
+    }
+    else if (phase == Phase.Setup)
+    {
+        <section class="card stack">
+            <p>@L["duo_intro"]</p>
+            <div class="duo-pick">
+                @for (var slot = 0; slot < 2; slot++)
+                {
+                    var s = slot;
+                    <div class="stack">
+                        <strong>@L.F("player_n", s + 1)</strong>
+                        <div class="profile-grid compact">
+                            @foreach (var p in players)
+                            {
+                                var player = p;
+                                var taken = picks[1 - s] == player.Id;
+                                <button class="profile-card mini @(picks[s] == player.Id ? "selected" : "")" disabled="@taken"
+                                        @onclick="() => picks[s] = player.Id">
+                                    <span class="avatar-bubble sm" style="background:@player.AvatarColor">@player.DisplayName[..1]</span>
+                                    <span>@player.DisplayName</span>
+                                    <span class="muted small">@player.Age @L["years"]</span>
+                                </button>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+            <label>@L["rounds"] : <strong>@rounds</strong>
+                <input type="range" min="1" max="3" @bind="rounds" @bind:event="oninput" />
+            </label>
+            <button class="btn btn-primary btn-lg" disabled="@(picks[0] is null || picks[1] is null || busy)" @onclick="StartAsync">▶ @L["duo_start"]</button>
+        </section>
+    }
+    else if (phase == Phase.Turn)
+    {
+        var current = team[turn % 2];
+        <section class="card stack center duo-turn">
+            <div class="scoreboard">
+                @foreach (var member in team)
+                {
+                    <div class="score-cell @(member == current ? "active" : "")">
+                        <span class="avatar-bubble" style="background:@member.Player.AvatarColor">@member.Player.DisplayName[..1]</span>
+                        <strong>@member.Player.DisplayName</strong>
+                        <span>⭐ @member.Stars</span>
+                    </div>
+                }
+            </div>
+            <p class="muted">@L.F("round_n", turn / 2 + 1, rounds)</p>
+            <h2>@L.F("duo_turn", current.Player.DisplayName)</h2>
+            <p class="small">@L.F("duo_next_station", current.ZoneName ?? "", current.StationIndex + 1)</p>
+            <button class="btn btn-primary btn-xl bounce" disabled="@busy" @onclick="PlayTurnAsync">🎲 @L["go"]</button>
+        </section>
+    }
+    else if (phase == Phase.Done)
+    {
+        <section class="card stack center">
+            <div class="results-stars">
+                @for (var i = 0; i < 3; i++)
+                {
+                    <span class="star @(i < TeamRating ? "filled" : "")" style="animation-delay:@(i * 250)ms">★</span>
+                }
+            </div>
+            <h2>@L.F("duo_winner", team.Sum(m => m.Stars))</h2>
+            <p>@string.Join(" · ", team.Select(m => $"{m.Player.DisplayName} ⭐{m.Stars} 🪙+{m.Coins}"))</p>
+            <div class="row center">
+                <button class="btn btn-primary" @onclick="() => phase = Phase.Setup">🔁 @L["play_again"]</button>
+                <button class="btn btn-ghost" @onclick='() => Nav.NavigateTo("/profiles")'>@L["back_profiles"]</button>
+            </div>
+        </section>
+    }
+</div>
+
+@if (challenge is not null && activeMember is not null)
+{
+    <ChallengeModal Challenge="challenge" PlayerId="activeMember.Player.Id" OnFinished="OnTurnFinishedAsync" />
+}
+
+@code {
+    private enum Phase { Setup, Turn, Done }
+
+    private sealed class Member(PlayerSummaryDto player)
+    {
+        public PlayerSummaryDto Player { get; } = player;
+        public int Stars { get; set; }
+        public int Coins { get; set; }
+        public string? ZoneCode { get; set; }
+        public string? ZoneName { get; set; }
+        public int StationIndex { get; set; }
+    }
+
+    private List<PlayerSummaryDto>? players;
+    private readonly Guid?[] picks = new Guid?[2];
+    private List<Member> team = [];
+    private Phase phase = Phase.Setup;
+    private int rounds = 2;
+    private int turn;
+    private bool busy;
+    private ChallengeDto? challenge;
+    private Member? activeMember;
+
+    /// <summary>0–3 stars for the team: average stars per challenge played.</summary>
+    private int TeamRating => turn == 0 ? 0 : (int)Math.Round(team.Sum(m => m.Stars) / (double)turn);
+
+    protected override async Task OnInitializedAsync()
+    {
+        L.UsePreferred();
+        if (!Auth.IsAuthenticated) { Nav.NavigateTo("/", replace: true); return; }
+        try { players = await Api.GetPlayersAsync(); }
+        catch (ApiException ex) { Toasts.Error(L.Error(ex)); players = []; }
+    }
+
+    private async Task StartAsync()
+    {
+        team = picks.Select(id => new Member(players!.First(p => p.Id == id))).ToList();
+        turn = 0;
+        busy = true;
+        try
+        {
+            foreach (var member in team) await RefreshTargetAsync(member);
+            phase = Phase.Turn;
+        }
+        catch (ApiException ex) { Toasts.Error(L.Error(ex)); }
+        finally { busy = false; }
+    }
+
+    /// <summary>Each child goes where the server's balanced recommendation points (own level, own weak subjects).</summary>
+    private async Task RefreshTargetAsync(Member member)
+    {
+        var state = await Api.GetStateAsync(member.Player.Id);
+        var rec = state.Recommended;
+        var fallback = state.Zones.First(z => z.IsUnlocked);
+        member.ZoneCode = rec?.ZoneCode ?? fallback.Code;
+        member.ZoneName = rec?.ZoneName ?? fallback.Name;
+        member.StationIndex = rec?.StationIndex ?? 0;
+    }
+
+    private async Task PlayTurnAsync()
+    {
+        var member = team[turn % 2];
+        busy = true;
+        try
+        {
+            L.Use(member.Player.Language);
+            await Audio.PlayAsync("click");
+            challenge = await Api.StartChallengeAsync(member.Player.Id, member.ZoneCode!, member.StationIndex);
+            activeMember = member;
+        }
+        catch (ApiException ex)
+        {
+            L.UsePreferred();
+            Toasts.Error($"{member.Player.DisplayName} : {L.Error(ex)}");
+        }
+        finally { busy = false; }
+    }
+
+    private async Task OnTurnFinishedAsync(ChallengeResultDto? result)
+    {
+        var member = activeMember!;
+        challenge = null;
+        activeMember = null;
+        L.UsePreferred();
+        if (result is null) return;   // abandoned: same child may try again
+
+        member.Stars += result.Stars;
+        member.Coins += result.CoinsEarned + result.BonusCoins;
+        turn++;
+        try { await RefreshTargetAsync(member); } catch (ApiException) { }
+        if (turn >= rounds * 2)
+        {
+            phase = Phase.Done;
+            await Audio.PlayAsync("levelUp");
+        }
+    }
+}

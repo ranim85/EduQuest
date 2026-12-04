@@ -1,0 +1,18 @@
+<Router AppAssembly="@typeof(App).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
+        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <PageTitle>EduQuest Island</PageTitle>
+        <LayoutView Layout="@typeof(MainLayout)">
+            <div class="page-center">
+                <div class="card center">
+                    <h1>🧭 404</h1>
+                    <p>Oups ! Cette page s'est perdue en mer. / This page got lost at sea.</p>
+                    <a class="btn btn-primary" href="/">🏝️ EduQuest Island</a>
+                </div>
+            </div>
+        </LayoutView>
+    </NotFound>
+</Router>

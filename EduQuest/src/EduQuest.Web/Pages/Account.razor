@@ -1,0 +1,88 @@
+@page "/account"
+@inject ApiClient Api
+@inject AuthSession Auth
+@inject LiveFeed Live
+@inject UiPreferences Ui
+@inject Localizer L
+@inject ToastService Toasts
+@inject NavigationManager Nav
+
+<PageTitle>@L["privacy_title"] – EduQuest</PageTitle>
+
+<div class="page narrow">
+    <header class="page-header">
+        <h1>🔐 @L["privacy_title"]</h1>
+        <button class="btn btn-ghost" @onclick='() => Nav.NavigateTo("/parent")'>← @L["back"]</button>
+    </header>
+
+    <section class="card stack">
+        <h2>👤 @Auth.Current?.DisplayName</h2>
+        <p class="muted">@Auth.Current?.Email · @L[$"kind_{Auth.Role.ToString().ToLowerInvariant()}"]</p>
+        <ul class="privacy-facts">
+            <li>🧒 @L["privacy_fact_children"]</li>
+            <li>🤖 @L["privacy_fact_ai"]</li>
+            <li>🗓️ @L["privacy_fact_retention"]</li>
+            <li>🍪 @L["privacy_fact_cookies"]</li>
+        </ul>
+    </section>
+
+    <section class="card stack">
+        <h2>📦 @L["export_data"]</h2>
+        <p class="small">@L["export_help"]</p>
+        <button class="btn btn-secondary" disabled="@busy" @onclick="ExportAsync">⬇️ @L["export_data"]</button>
+    </section>
+
+    <section class="card stack danger-zone">
+        <h2>🗑️ @L["delete_account"]</h2>
+        <p class="small">@L["delete_help"]</p>
+        <form class="stack" @onsubmit="DeleteAsync" @onsubmit:preventDefault="true">
+            <label>@L["confirm_password"]
+                <input class="input" type="password" autocomplete="current-password" @bind="password" required />
+            </label>
+            <label class="switch"><input type="checkbox" @bind="understood" /> @L["delete_understood"]</label>
+            <button class="btn btn-danger" type="submit" disabled="@(busy || !understood)">@L["delete_account"]</button>
+        </form>
+    </section>
+</div>
+
+@code {
+    private bool busy;
+    private bool understood;
+    private string password = string.Empty;
+
+    protected override void OnInitialized()
+    {
+        L.UsePreferred();
+        if (!Auth.IsAuthenticated || !Auth.ParentGatePassed)
+            Nav.NavigateTo(Auth.IsAuthenticated ? "/profiles" : "/", replace: true);
+    }
+
+    private async Task ExportAsync()
+    {
+        busy = true;
+        try
+        {
+            var export = await Api.ExportAccountAsync();
+            var json = System.Text.Json.JsonSerializer.Serialize(export,
+                new System.Text.Json.JsonSerializerOptions(ApiClient.JsonOptions) { WriteIndented = true });
+            await Ui.DownloadTextAsync($"eduquest-export-{DateTime.Now:yyyyMMdd}.json", json);
+        }
+        catch (ApiException ex) { Toasts.Error(L.Error(ex)); }
+        finally { busy = false; }
+    }
+
+    private async Task DeleteAsync()
+    {
+        busy = true;
+        try
+        {
+            await Api.DeleteAccountAsync(password);
+            await Live.StopAsync();
+            await Auth.LogoutAsync();
+            Toasts.Success(L["account_deleted"]);
+            Nav.NavigateTo("/", replace: true);
+        }
+        catch (ApiException ex) { Toasts.Error(L.Error(ex)); }
+        finally { busy = false; password = string.Empty; }
+    }
+}

@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore
+        run: dotnet restore EduQuest.sln
+      - name: Build
+        run: dotnet build EduQuest.sln --no-restore -c Release
+      - name: Architecture fitness functions
+        run: dotnet test tests/EduQuest.ArchitectureTests --no-build -c Release --logger "console;verbosity=normal"
+      - name: Unit + integration tests (with coverage)
+        run: dotnet test EduQuest.sln --no-build -c Release --collect:"XPlat Code Coverage" --logger trx --results-directory TestResults
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: TestResults
+
+  mutation-testing:
+    # Measures test *quality*: Stryker mutates the domain rules and checks that a test fails each time.
+    runs-on: ubuntu-latest
+    needs: build-test
+    if: github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet tool restore
+      - run: dotnet stryker --config-file stryker-config.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-report
+          path: StrykerOutput/**/reports/*
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: build-test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Docker image
+        run: docker build -t eduquest-island:ci .
+      - name: Smoke test (Postgres + API)
+        run: |
+          docker compose up -d --build
+          for i in $(seq 1 30); do curl -fs http://localhost:8080/health && break; sleep 3; done
+          curl -fs http://localhost:8080/health
+          docker compose down -v

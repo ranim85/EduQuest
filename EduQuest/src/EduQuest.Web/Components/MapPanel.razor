@@ -1,0 +1,35 @@
+@inject Localizer L
+
+<Modal Title="@($"🗺️ {L["map_title"]}")" OnClose="OnClose">
+    <div class="zone-list">
+        @foreach (var zone in Zones)
+        {
+            var z = zone;
+            <div class="zone-row @(z.IsUnlocked ? "" : "locked")">
+                <span class="zone-emoji">@(z.IsUnlocked ? z.Emoji : "🔒")</span>
+                <div class="zone-info">
+                    <strong>@z.Name @(z.HasKey ? "🗝️" : "") @(RecommendedZone == z.Code ? "💡" : "")</strong>
+                    <span class="muted small">@L.Subject(z.Subject) · @z.Description</span>
+                    <div class="progress"><div class="progress-fill" style="width:@(z.MaxStars == 0 ? 0 : z.TotalStars * 100 / z.MaxStars)%"></div></div>
+                    <span class="small">⭐ @z.TotalStars / @z.MaxStars</span>
+                </div>
+                @if (z.IsUnlocked)
+                {
+                    <button class="btn btn-primary btn-sm" @onclick="() => OnTeleport.InvokeAsync(z.Code)">@L["teleport"]</button>
+                }
+                else
+                {
+                    <span class="pill small">@(z.RequiredKeys > 0 ? $"🗝️ {KeysEarned}/{z.RequiredKeys}" : $"🔒 {L.F("level_n", z.RequiredLevel)}")</span>
+                }
+            </div>
+        }
+    </div>
+</Modal>
+
+@code {
+    [Parameter] public IReadOnlyList<ZoneStateDto> Zones { get; set; } = [];
+    [Parameter] public EventCallback<string> OnTeleport { get; set; }
+    [Parameter] public int KeysEarned { get; set; }
+    [Parameter] public string? RecommendedZone { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+}

@@ -1,0 +1,378 @@
+@page "/parent"
+@implements IDisposable
+@inject ApiClient Api
+@inject LiveFeed Live
+@inject AuthSession Auth
+@inject Localizer L
+@inject ToastService Toasts
+@inject NavigationManager Nav
+
+<PageTitle>@L["dashboard_title"] – EduQuest</PageTitle>
+
+<div class="page">
+    <header class="page-header">
+        <h1>👨‍👩‍👧 @L["dashboard_title"]</h1>
+        <div class="row">
+            <span class="live-dot @(Live.IsConnected ? "on" : "")" title="@(Live.IsConnected ? L["live_on"] : L["live_off"])"></span>
+            <button class="btn btn-ghost" @onclick='() => Nav.NavigateTo("/account")'>🔐 @L["nav_privacy"]</button>
+            <button class="btn btn-ghost" @onclick='() => Nav.NavigateTo("/profiles")'>← @L["back"]</button>
+        </div>
+    </header>
+
+    @if (players is null)
+    {
+        <div class="center"><div class="spinner"></div></div>
+    }
+    else if (players.Count == 0)
+    {
+        <p class="muted">@L["no_profiles"]</p>
+    }
+    else
+    {
+        <div class="tabs">
+            @foreach (var p in players)
+            {
+                var player = p;
+                <button class="tab @(selectedId == player.Id ? "active" : "")" @onclick="() => SelectAsync(player.Id)">
+                    <span class="avatar-bubble xs" style="background:@player.AvatarColor"></span> @player.DisplayName
+                </button>
+            }
+        </div>
+
+        @if (stats is not null && settings is not null)
+        {
+            <section class="kpi-row">
+                <div class="kpi"><span class="kpi-value">@stats.Level</span><span class="kpi-label">🏅 @L["level"]</span></div>
+                <div class="kpi"><span class="kpi-value">@stats.TotalStars / @stats.MaxStars</span><span class="kpi-label">⭐ @L["stars"]</span></div>
+                <div class="kpi"><span class="kpi-value">@stats.AccuracyPercent %</span><span class="kpi-label">🎯 @L["accuracy"]</span></div>
+                <div class="kpi"><span class="kpi-value">@stats.SessionsCompleted</span><span class="kpi-label">✅ @L["sessions"]</span></div>
+                <div class="kpi">
+                    <span class="kpi-value">@stats.PlaytimeMinutesToday @L["minutes"]</span>
+                    <span class="kpi-label">⏱️ @L["playtime_today"] @(stats.DailyLimitMinutes > 0 ? $"/ {stats.DailyLimitMinutes}" : "")</span>
+                </div>
+                <div class="kpi"><span class="kpi-value">@stats.StreakDays 🔥</span><span class="kpi-label">@L["streak"]</span></div>
+                <div class="kpi"><span class="kpi-value">@stats.ReviewsDueToday</span><span class="kpi-label">🔁 @L["reviews_today"]</span></div>
+                <div class="kpi"><span class="kpi-value">@stats.HintsUsed</span><span class="kpi-label">💡 @L["hints_used"]</span></div>
+            </section>
+
+            <section class="card live-card" aria-live="polite">
+                <h2>📡 @L["live_title"]</h2>
+                @if (Live.Events.Count == 0)
+                {
+                    <p class="muted small">@L["live_empty"]</p>
+                }
+                else
+                {
+                    <ul class="live-list">
+                        @foreach (var e in Live.Events.Take(8))
+                        {
+                            <li><span class="muted small">@e.AtUtc.ToLocalTime().ToString("HH:mm")</span> @LiveText(e)</li>
+                        }
+                    </ul>
+                }
+            </section>
+
+            <div class="dashboard-grid">
+                <section class="card">
+                    <h2>📊 @L["by_subject"]</h2>
+                    @foreach (var s in stats.Subjects)
+                    {
+                        <div class="subject-row">
+                            <div class="subject-head">
+                                <strong>@L.Subject(s.Subject)</strong>
+                                <span class="muted small">@s.Sessions · @L.F("current_difficulty", s.CurrentDifficulty)</span>
+                            </div>
+                            <div class="progress big"><div class="progress-fill subject-@s.Subject.ToString().ToLowerInvariant()" style="width:@s.AccuracyPercent%"></div></div>
+                            <span class="small">@s.AccuracyPercent %</span>
+                        </div>
+                    }
+
+                    <h2>🧠 @L["skills_title"]</h2>
+                    @if (stats.Skills.Count == 0)
+                    {
+                        <p class="muted small">@L["no_skills"]</p>
+                    }
+                    else
+                    {
+                        <p class="muted small">@L["skills_help"]</p>
+                        <div class="skill-grid">
+                            @foreach (var sk in stats.Skills.OrderBy(k => k.Mastery))
+                            {
+                                <div class="skill-chip status-@sk.Status" title="@L.F("skill_tooltip", sk.Attempts, sk.AccuracyPercent)">
+                                    <span class="skill-emoji" aria-hidden="true">@sk.Emoji</span>
+                                    <span class="skill-name">@sk.Name</span>
+                                    <span class="progress"><span class="progress-fill" style="width:@sk.Mastery%"></span></span>
+                                    <span class="small">@sk.Mastery % · @L[$"mastery_{sk.Status}"]</span>
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    <h2>🔁 @L["review_queue"]</h2>
+                    @if (stats.ReviewQueue.Count == 0)
+                    {
+                        <p class="muted small">@L["no_reviews"]</p>
+                    }
+                    else
+                    {
+                        <p class="muted small">@L["review_help"]</p>
+                        <table class="table">
+                            <thead><tr><th>@L["skill"]</th><th>@L["box"]</th><th>@L["next_review"]</th></tr></thead>
+                            <tbody>
+                                @foreach (var r in stats.ReviewQueue.OrderBy(r => r.DueDate).Take(12))
+                                {
+                                    <tr>
+                                        <td>@r.Emoji @r.SkillName</td>
+                                        <td><span class="leitner" aria-label="@L.F("box_n", r.Box)">@for (var b = 1; b <= 5; b++) { <span class="@(b <= r.Box ? "on" : "")"></span> }</span></td>
+                                        <td>@(r.DueDate <= DateOnly.FromDateTime(DateTime.Now) ? L["today"] : r.DueDate.ToString("dd/MM"))</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+
+                    <h2>🕑 @L["recent_sessions"]</h2>
+                    @if (stats.RecentSessions.Count == 0)
+                    {
+                        <p class="muted">@L["no_sessions"]</p>
+                    }
+                    else
+                    {
+                        <table class="table">
+                            <thead><tr><th>@L["date"]</th><th>@L["zone"]</th><th>@L["result"]</th></tr></thead>
+                            <tbody>
+                                @foreach (var r in stats.RecentSessions)
+                                {
+                                    <tr>
+                                        <td>@r.CompletedAtUtc.ToLocalTime().ToString("dd/MM HH:mm")</td>
+                                        <td>@r.ZoneName</td>
+                                        <td>@r.Correct/@r.Total · @(new string('★', r.Stars))@(new string('☆', 3 - r.Stars))</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </section>
+
+                <section class="card">
+                    <h2>⚙️ @L["settings"]</h2>
+                    <form class="stack" @onsubmit="SaveAsync" @onsubmit:preventDefault="true">
+                        <label>@L["child_name"]
+                            <input class="input" @bind="settings.DisplayName" maxlength="24" />
+                        </label>
+                        <label>@L["age"] : <strong>@settings.Age @L["years"]</strong>
+                            <input type="range" min="4" max="12" step="1" @bind="settings.Age" @bind:event="oninput" />
+                        </label>
+                        <small class="muted">@L["age_hint"]</small>
+                        <label>@L["difficulty_mode"]
+                            <select class="input" @bind="settings.Difficulty">
+                                <option value="@DifficultyMode.Easier">🐢 @L["easier"]</option>
+                                <option value="@DifficultyMode.Normal">🙂 @L["normal"]</option>
+                                <option value="@DifficultyMode.Harder">🚀 @L["harder"]</option>
+                            </select>
+                        </label>
+                        <label>@L["daily_limit"]
+                            <select class="input" @bind="settings.DailyLimitMinutes">
+                                <option value="0">♾️ @L["unlimited"]</option>
+                                @foreach (var m in new[] { 15, 20, 30, 45, 60, 90, 120 })
+                                {
+                                    <option value="@m">@m @L["minutes"]</option>
+                                }
+                            </select>
+                        </label>
+                        <label>@L["language"]
+                            <select class="input" @bind="settings.Language">
+                                <option value="@Lang.Fr">🇫🇷 Français</option>
+                                <option value="@Lang.En">🇬🇧 English</option>
+                                <option value="@Lang.Ar">🇹🇳 العربية</option>
+                            </select>
+                        </label>
+                        <fieldset class="a11y-fieldset">
+                            <legend>♿ @L["accessibility"]</legend>
+                            <label class="switch"><input type="checkbox" @bind="settings.Dyslexia" /> @L["a11y_font"]</label>
+                            <label class="switch"><input type="checkbox" @bind="settings.HighContrast" /> @L["a11y_contrast"]</label>
+                            <label class="switch"><input type="checkbox" @bind="settings.ReduceMotion" /> @L["a11y_motion"]</label>
+                            <label class="switch"><input type="checkbox" @bind="settings.LargeText" /> @L["a11y_large"]</label>
+                        </fieldset>
+                        <div>
+                            <span>@L["color"]</span>
+                            <div class="color-row">
+                                @foreach (var color in Profiles.Palette)
+                                {
+                                    <button type="button" class="color-dot @(string.Equals(settings.AvatarColor, color, StringComparison.OrdinalIgnoreCase) ? "selected" : "")"
+                                            style="background:@color" aria-label="@color" @onclick="() => settings.AvatarColor = color"></button>
+                                }
+                            </div>
+                        </div>
+                        <button class="btn btn-primary" type="submit" disabled="@busy">💾 @L["save"]</button>
+                    </form>
+
+                    <hr />
+                    @if (!confirmDelete)
+                    {
+                        <button class="btn btn-danger-ghost" @onclick="() => confirmDelete = true">🗑️ @L["delete_profile"]</button>
+                    }
+                    else
+                    {
+                        <p class="text-error">@L.F("confirm_delete", settings.DisplayName)</p>
+                        <div class="row">
+                            <button class="btn btn-ghost" @onclick="() => confirmDelete = false">@L["cancel"]</button>
+                            <button class="btn btn-danger" disabled="@busy" @onclick="DeleteAsync">@L["delete_profile"]</button>
+                        </div>
+                    }
+                </section>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    /// <summary>Mutable form model for the settings editor.</summary>
+    private sealed class SettingsForm
+    {
+        public string DisplayName { get; set; } = string.Empty;
+        public int Age { get; set; } = 7;
+        public Lang Language { get; set; }
+        public DifficultyMode Difficulty { get; set; }
+        public int DailyLimitMinutes { get; set; }
+        public string AvatarColor { get; set; } = "#FFB347";
+        public bool Dyslexia { get; set; }
+        public bool HighContrast { get; set; }
+        public bool ReduceMotion { get; set; }
+        public bool LargeText { get; set; }
+    }
+
+    private List<PlayerSummaryDto>? players;
+    private Guid? selectedId;
+    private PlayerStatsDto? stats;
+    private SettingsForm? settings;
+    private bool busy;
+    private bool confirmDelete;
+
+    protected override async Task OnInitializedAsync()
+    {
+        L.UsePreferred();
+        if (!Auth.IsAuthenticated || !Auth.ParentGatePassed)
+        {
+            Nav.NavigateTo(Auth.IsAuthenticated ? "/profiles" : "/", replace: true);
+            return;
+        }
+        Live.Changed += OnLiveChanged;
+        await Live.StartAsync();
+        await LoadPlayersAsync();
+    }
+
+    private void OnLiveChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            // A finished challenge changes the numbers: refresh the selected child quietly.
+            if (selectedId is { } id && Live.Events.FirstOrDefault()?.PlayerId == id)
+            {
+                try { stats = await Api.GetStatsAsync(id); } catch (ApiException) { }
+            }
+            StateHasChanged();
+        });
+    }
+
+    private string LiveText(LiveEventDto e) => e.Kind switch
+    {
+        LiveEventKinds.ChallengeCompleted => L.F("live_challenge", e.PlayerName, e.ZoneName ?? "", e.Correct, e.Total, new string('⭐', e.Stars)),
+        LiveEventKinds.KeyEarned => L.F("live_key", e.PlayerName, e.ZoneName ?? ""),
+        LiveEventKinds.Achievement => L.F("live_achievement", e.PlayerName, e.Detail ?? ""),
+        LiveEventKinds.LevelUp => L.F("live_level", e.PlayerName, e.Detail ?? ""),
+        LiveEventKinds.QuestCompleted => L.F("live_quest", e.PlayerName),
+        LiveEventKinds.PlaytimeLocked => L.F("live_playtime", e.PlayerName),
+        _ => $"{e.PlayerName} · {e.Kind}"
+    };
+
+    public void Dispose() => Live.Changed -= OnLiveChanged;
+
+    private async Task LoadPlayersAsync()
+    {
+        try
+        {
+            players = await Api.GetPlayersAsync();
+            if (players.Count > 0) await SelectAsync(selectedId is { } id && players.Any(p => p.Id == id) ? id : players[0].Id);
+            else { stats = null; settings = null; }
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+            players = [];
+        }
+    }
+
+    private async Task SelectAsync(Guid id)
+    {
+        selectedId = id;
+        confirmDelete = false;
+        try
+        {
+            var statsTask = Api.GetStatsAsync(id);
+            var settingsTask = Api.GetSettingsAsync(id);
+            stats = await statsTask;
+            var s = await settingsTask;
+            settings = new SettingsForm
+            {
+                DisplayName = s.DisplayName,
+                Age = s.Age,
+                Language = s.Language,
+                Difficulty = s.Difficulty,
+                DailyLimitMinutes = s.DailyLimitMinutes,
+                AvatarColor = s.AvatarColor,
+                Dyslexia = s.Accessibility.DyslexiaFriendlyFont,
+                HighContrast = s.Accessibility.HighContrast,
+                ReduceMotion = s.Accessibility.ReduceMotion,
+                LargeText = s.Accessibility.LargeText
+            };
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (selectedId is not { } id || settings is null) return;
+        busy = true;
+        try
+        {
+            await Api.UpdateSettingsAsync(id, new UpdatePlayerSettingsRequest(
+                settings.DisplayName, settings.Age, settings.Language, settings.Difficulty, settings.DailyLimitMinutes, settings.AvatarColor,
+                new AccessibilityDto(settings.Dyslexia, settings.HighContrast, settings.ReduceMotion, settings.LargeText)));
+            Toasts.Success(L["saved"]);
+            await LoadPlayersAsync();
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (selectedId is not { } id) return;
+        busy = true;
+        try
+        {
+            await Api.DeletePlayerAsync(id);
+            selectedId = null;
+            await LoadPlayersAsync();
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+        }
+        finally
+        {
+            busy = false;
+            confirmDelete = false;
+        }
+    }
+}

@@ -1,0 +1,178 @@
+@page "/profiles"
+@inject ApiClient Api
+@inject AuthSession Auth
+@inject NavigationManager Nav
+@inject Localizer L
+@inject ToastService Toasts
+
+<PageTitle>@L["who_plays"] – EduQuest</PageTitle>
+
+<div class="page">
+    <header class="page-header">
+        <h1>@L["who_plays"]</h1>
+        <div class="row">
+            @if (players is { Count: >= 2 })
+            {
+                <button class="btn btn-ghost" @onclick='() => Nav.NavigateTo("/duo")'>🤝 @L["nav_duo"]</button>
+            }
+            <button class="btn btn-ghost" @onclick='() => OpenGate("/parent")'>👨‍👩‍👧 @L["parents_area"]</button>
+            @if (Auth.IsTeacher)
+            {
+                <button class="btn btn-ghost" @onclick='() => OpenGate("/teacher")'>🍎 @L["nav_teacher"]</button>
+            }
+            @if (Auth.IsAdmin)
+            {
+                <button class="btn btn-ghost" @onclick='() => OpenGate("/admin/questions")'>🗂️ @L["nav_admin"]</button>
+            }
+            <button class="btn btn-ghost" @onclick="LogoutAsync">🚪 @L["logout"]</button>
+        </div>
+    </header>
+
+    @if (players is null)
+    {
+        <div class="center"><div class="spinner"></div></div>
+    }
+    else
+    {
+        @if (players.Count == 0)
+        {
+            <p class="muted center">@L["no_profiles"]</p>
+        }
+        <div class="profile-grid">
+            @foreach (var p in players)
+            {
+                <button class="profile-card" @onclick="@(() => Nav.NavigateTo($"/play/{p.Id}"))">
+                    <span class="avatar-bubble" style="background:@p.AvatarColor">@p.DisplayName[..1].ToUpperInvariant()</span>
+                    <strong class="profile-name">@p.DisplayName</strong>
+                    <span class="muted small">@p.AgeBand</span>
+                    <span class="profile-stats">
+                        <span>🏅 @L["level"] @p.Level</span>
+                        <span>⭐ @p.TotalStars</span>
+                        <span>🪙 @p.Coins</span>
+                    </span>
+                    <span class="btn btn-primary btn-sm">▶ @L["play"]</span>
+                </button>
+            }
+            <button class="profile-card add-card" @onclick="() => showCreate = true">
+                <span class="avatar-bubble add">＋</span>
+                <strong>@L["add_child"]</strong>
+            </button>
+        </div>
+    }
+</div>
+
+@if (showCreate)
+{
+    <Modal Title="@($"✨ {L["add_child"]}")" OnClose="() => showCreate = false">
+        <form class="stack" @onsubmit="CreateAsync" @onsubmit:preventDefault="true">
+            <label>@L["child_name"]
+                <input class="input" @bind="newName" maxlength="24" required />
+            </label>
+            <label>@L["age"] : <strong>@newAge @L["years"]</strong>
+                <input type="range" min="4" max="12" step="1" @bind="newAge" @bind:event="oninput" />
+            </label>
+            <small class="muted">@L["age_hint"]</small>
+            <label>@L["language"]
+                <select class="input" @bind="newLang">
+                    <option value="@Lang.Fr">🇫🇷 Français</option>
+                    <option value="@Lang.En">🇬🇧 English</option>
+                    <option value="@Lang.Ar">🇹🇳 العربية</option>
+                </select>
+            </label>
+            <div>
+                <span>@L["color"]</span>
+                <div class="color-row">
+                    @foreach (var color in Palette)
+                    {
+                        <button type="button" class="color-dot @(newColor == color ? "selected" : "")" style="background:@color"
+                                aria-label="@color" @onclick="() => newColor = color"></button>
+                    }
+                </div>
+            </div>
+            <div class="row end">
+                <button type="button" class="btn btn-ghost" @onclick="() => showCreate = false">@L["cancel"]</button>
+                <button type="submit" class="btn btn-primary" disabled="@busy">@L["create"]</button>
+            </div>
+        </form>
+    </Modal>
+}
+
+@if (showGate)
+{
+    <ParentalGate OnPassed="OnGatePassed" OnCancel="() => showGate = false" />
+}
+
+@code {
+    public static readonly string[] Palette = ["#FF8FB1", "#FFB347", "#4FC3F7", "#81C784", "#BA68C8", "#FFD54F", "#F06292", "#4DB6AC"];
+
+    private List<PlayerSummaryDto>? players;
+    private bool showCreate;
+    private bool showGate;
+    private string gateTarget = "/parent";
+    private bool busy;
+    private string newName = string.Empty;
+    private int newAge = 7;
+    private Lang newLang = Lang.Fr;
+    private string newColor = Palette[1];
+
+    protected override async Task OnInitializedAsync()
+    {
+        L.UsePreferred();
+        newLang = L.PreferredLang;
+        if (!Auth.IsAuthenticated)
+        {
+            Nav.NavigateTo("/", replace: true);
+            return;
+        }
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try { players = await Api.GetPlayersAsync(); }
+        catch (ApiException ex) { Toasts.Error(L.Error(ex)); players = []; }
+    }
+
+    private async Task CreateAsync()
+    {
+        busy = true;
+        try
+        {
+            await Api.CreatePlayerAsync(new CreatePlayerRequest(newName, newAge, newLang, newColor));
+            showCreate = false;
+            newName = string.Empty;
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    /// <summary>Every adult area sits behind the parental gate so a child cannot wander into it.</summary>
+    private void OpenGate(string target)
+    {
+        gateTarget = target;
+        if (Auth.ParentGatePassed) Nav.NavigateTo(target);
+        else showGate = true;
+    }
+
+    private void OnGatePassed()
+    {
+        Auth.ParentGatePassed = true;
+        Nav.NavigateTo(gateTarget);
+    }
+
+    [Inject] private LiveFeed Live { get; set; } = default!;
+
+    private async Task LogoutAsync()
+    {
+        await Live.StopAsync();
+        await Auth.LogoutAsync();
+        Nav.NavigateTo("/", replace: true);
+    }
+}

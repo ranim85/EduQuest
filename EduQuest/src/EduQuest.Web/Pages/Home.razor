@@ -1,0 +1,114 @@
+@page "/"
+@inject ApiClient Api
+@inject AuthSession Auth
+@inject NavigationManager Nav
+@inject Localizer L
+@inject ToastService Toasts
+
+<PageTitle>EduQuest Island</PageTitle>
+
+<div class="landing">
+    <div class="lang-switch">
+        <button class="chip @(L.Lang == Lang.Fr ? "active" : "")" @onclick="() => SetLangAsync(Lang.Fr)">🇫🇷 FR</button>
+        <button class="chip @(L.Lang == Lang.En ? "active" : "")" @onclick="() => SetLangAsync(Lang.En)">🇬🇧 EN</button>
+        <button class="chip @(L.Lang == Lang.Ar ? "active" : "")" @onclick="() => SetLangAsync(Lang.Ar)" lang="ar">🇹🇳 عربي</button>
+    </div>
+
+    <section class="hero">
+        <div class="hero-island" aria-hidden="true">🏝️</div>
+        <h1>@L["app_title"]</h1>
+        <p class="tagline">@L["tagline"]</p>
+        <ul class="features">
+            <li>@L["feature_1"]</li>
+            <li>@L["feature_2"]</li>
+            <li>@L["feature_3"]</li>
+            <li>@L["feature_4"]</li>
+        </ul>
+    </section>
+
+    <section class="card auth-card">
+        <div class="tabs">
+            <button class="tab @(registerMode ? "" : "active")" @onclick="() => registerMode = false">@L["login"]</button>
+            <button class="tab @(registerMode ? "active" : "")" @onclick="() => registerMode = true">@L["register"]</button>
+        </div>
+
+        <form class="stack" @onsubmit="SubmitAsync" @onsubmit:preventDefault="true">
+            @if (registerMode)
+            {
+                <div class="segmented" role="radiogroup" aria-label="@L["i_am"]">
+                    <button type="button" role="radio" aria-checked="@(kind == AccountKind.Parent)" class="seg @(kind == AccountKind.Parent ? "active" : "")"
+                            @onclick="() => kind = AccountKind.Parent">👨‍👩‍👧 @L["kind_parent"]</button>
+                    <button type="button" role="radio" aria-checked="@(kind == AccountKind.Teacher)" class="seg @(kind == AccountKind.Teacher ? "active" : "")"
+                            @onclick="() => kind = AccountKind.Teacher">🍎 @L["kind_teacher"]</button>
+                </div>
+                <label>@(kind == AccountKind.Teacher ? L["teacher_name"] : L["parent_name"])
+                    <input class="input" @bind="displayName" maxlength="60" required />
+                </label>
+            }
+            <label>@L["email"]
+                <input class="input" type="email" @bind="email" autocomplete="username" required />
+            </label>
+            <label>@L["password"]
+                <input class="input" type="password" @bind="password" autocomplete="@(registerMode ? "new-password" : "current-password")" required />
+            </label>
+            @if (registerMode)
+            {
+                <small class="muted">@L["password_hint"]</small>
+            }
+            <button class="btn btn-primary btn-lg" type="submit" disabled="@busy">
+                @(busy ? L["loading"] : registerMode ? L["register"] : L["login"])
+            </button>
+        </form>
+
+        <div class="divider"><span>•</span></div>
+        <button class="btn btn-secondary" disabled="@busy" @onclick='() => DemoAsync("demo@eduquest.local", "Demo1234!")'>@L["try_demo"]</button>
+        <button class="btn btn-ghost" disabled="@busy" @onclick='() => DemoAsync("prof@eduquest.local", "Prof1234!")'>@L["try_teacher"]</button>
+        <p class="muted small center">@L["for_parents"]</p>
+    </section>
+</div>
+
+@code {
+    private bool registerMode;
+    private bool busy;
+    private string email = string.Empty;
+    private string password = string.Empty;
+    private string displayName = string.Empty;
+    private AccountKind kind = AccountKind.Parent;
+
+    protected override void OnInitialized()
+    {
+        L.UsePreferred();
+        if (Auth.IsAuthenticated) Nav.NavigateTo("/profiles", replace: true);
+    }
+
+    private Task SetLangAsync(Lang lang) => L.SetPreferredAsync(lang);
+
+    private async Task SubmitAsync()
+    {
+        busy = true;
+        try
+        {
+            var response = registerMode
+                ? await Api.RegisterAsync(new RegisterRequest(email, password, displayName, kind))
+                : await Api.LoginAsync(new LoginRequest(email, password));
+            await Auth.SignInAsync(response);
+            Nav.NavigateTo("/profiles");
+        }
+        catch (ApiException ex)
+        {
+            Toasts.Error(L.Error(ex));
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task DemoAsync(string demoEmail, string demoPassword)
+    {
+        registerMode = false;
+        email = demoEmail;
+        password = demoPassword;
+        await SubmitAsync();
+    }
+}
